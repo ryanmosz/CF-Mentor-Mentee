@@ -62,27 +62,82 @@ An AI-powered mentor-mentee matching platform built for the Capital Factory ecos
 
 ## ⚙️ Environment Configuration
 
-The platform requires several environment variables for full functionality. Copy `.env.local.example` to `.env.local` and configure:
+The platform supports both development (mock mode) and production (Supabase) configurations.
 
-### Required for Development
+### Development Setup (Mock Mode)
 
-- `NEXTAUTH_SECRET`: JWT signing secret
-- `NODE_ENV`: Set to 'development'
-- `USE_MOCK_DATA`: Set to 'true' for development with mock data
+Create `.env.local` with the following configuration:
 
-### Required for Production
+```bash
+# Development Mode - Uses mock data
+MOCK_MODE=true
 
-- `SUPABASE_URL`: Your Supabase project URL
-- `SUPABASE_ANON_KEY`: Supabase anonymous key
-- `OPENAI_API_KEY`: OpenAI API key for AI matching
-- `AIRTABLE_API_KEY`: Airtable API for user validation
+# Required placeholders (not used in mock mode)
+SUPABASE_URL=https://your-project-ref.supabase.co
+SUPABASE_ANON_KEY=your-anon-key
+SUPABASE_SERVICE_ROLE_KEY=your-service-role-key
 
-### Optional Services
+# Auth Configuration
+NEXTAUTH_SECRET=your-nextauth-secret
+NEXTAUTH_URL=http://localhost:3000
 
-- LinkedIn API credentials for profile enrichment
-- SendGrid/AWS SES for email notifications
-- Google/Outlook calendar integration
-- AWS S3 for file uploads
+# AI & External Services (optional in mock mode)
+OPENAI_API_KEY=your-openai-api-key
+AIRTABLE_API_KEY=your-airtable-api-key
+```
+
+### Production Setup (Supabase)
+
+1. **Create Supabase Project**
+   ```bash
+   npx supabase start  # For local development
+   # OR use cloud.supabase.com for production
+   ```
+
+2. **Run Database Migrations**
+   ```bash
+   npx supabase db push
+   ```
+
+3. **Update Environment Variables**
+   ```bash
+   # Production Mode
+   MOCK_MODE=false
+   
+   # Supabase Configuration
+   SUPABASE_URL=https://your-project-ref.supabase.co
+   SUPABASE_ANON_KEY=your-anon-key
+   SUPABASE_SERVICE_ROLE_KEY=your-service-role-key
+   
+   # Required for Production
+   OPENAI_API_KEY=your-openai-api-key
+   AIRTABLE_API_KEY=your-airtable-api-key
+   AIRTABLE_BASE_ID=your-airtable-base-id
+   ```
+
+### Database Schema
+
+The platform uses a comprehensive PostgreSQL schema with:
+
+- **Users**: Profile management with roles (admin/mentor/mentee)
+- **Availability**: Time slot management with timezone support
+- **Bookings**: Meeting scheduling with status tracking
+- **Matches**: AI-powered mentor-mentee matching
+- **Reputation**: Dynamic scoring system
+- **Audit Logs**: Security and compliance tracking
+
+### Environment Variables Reference
+
+| Variable | Required | Description |
+|----------|----------|-------------|
+| `MOCK_MODE` | Yes | Set to `true` for development, `false` for production |
+| `SUPABASE_URL` | Production | Your Supabase project URL |
+| `SUPABASE_ANON_KEY` | Production | Supabase anonymous public key |
+| `SUPABASE_SERVICE_ROLE_KEY` | Production | Supabase service role key (admin) |
+| `NEXTAUTH_SECRET` | Yes | JWT signing secret |
+| `NEXTAUTH_URL` | Yes | Application URL for auth callbacks |
+| `OPENAI_API_KEY` | Optional | For AI-powered matching |
+| `AIRTABLE_API_KEY` | Optional | For user validation |
 
 ## 📁 Project Structure
 

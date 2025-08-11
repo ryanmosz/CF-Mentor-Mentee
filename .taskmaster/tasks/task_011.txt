@@ -1,0 +1,75 @@
+# Task ID: 11
+# Title: Admin Dashboard & Analytics
+# Status: pending
+# Dependencies: None
+# Priority: medium
+# Description: Build staff/admin React pages with KPIs, user moderation and export tools.
+# Details:
+1. Next.js route /admin guarded by middleware (role=admin).
+2. Charts via @supabase/ui + Chart.js: utilization, match success, engagement.
+3. Table with user actions, ability to deactivate user.
+4. CSV export using json2csv.
+
+# Test Strategy:
+• Cypress: non-admin redirected.
+• Aggregate query unit tests for KPI calculations.
+• Export test: 200 response with text/csv header.
+
+# Subtasks:
+## 1. Set up /admin route with RBAC middleware [pending]
+### Dependencies: None
+### Description: Create the Next.js /admin route and protect it so that only users with role = "admin" may access it.
+### Details:
+1. Add directory pages/admin and placeholder index.tsx.
+2. Inside middleware.ts (or separate file under middleware/requireAdmin.ts), use Supabase client to read the auth cookie, call supabase.auth.getUser(), and check user.role === 'admin'.
+3. If check fails, NextResponse.redirect('/401') or /login if session empty.
+4. Wire middleware in /admin path matcher so it runs only for that subtree.
+5. Provide getServerSideProps fallback that re-validates role on the server.
+6. Update navigation Sidebar to show Admin link only when user.role === 'admin'.
+
+## 2. Implement KPI aggregation SQL & API endpoints [pending]
+### Dependencies: None
+### Description: Calculate utilization, match success, and engagement KPIs and expose them via REST endpoints the dashboard can consume.
+### Details:
+1. Write SQL in Supabase:   
+   • view kpi_utilization AS SELECT count(*) FILTER (WHERE last_active > now() - interval '30 days') / count(*)::float AS utilization FROM profiles;   
+   • view kpi_match_success AS SELECT count(*) FILTER (WHERE status='completed') / count(*)::float AS success_rate FROM matches;   
+   • view kpi_engagement AS SELECT avg(message_count) FROM matches;  
+2. Create RPC function get_admin_kpis() returning json with the 3 metrics.
+3. Add Next.js API route /api/admin/kpis that calls supabase.rpc('get_admin_kpis') with service-role key (server-side only) and returns JSON.
+4. Rate-limit route with simple Node in-memory limiter (e.g., 30 req/min).
+5. Document response contract: { utilization:number, matchSuccess:number, engagement:number }.
+
+## 3. Build React Admin Dashboard with KPI charts [pending]
+### Dependencies: 11.1, 11.2
+### Description: Create the visual dashboard that displays the three KPIs using @supabase/ui cards and Chart.js visualizations.
+### Details:
+1. In pages/admin/index.tsx, import Header and Sidebar for consistent layout.
+2. Use SWR to fetch('/api/admin/kpis') on mount.
+3. For each KPI render <Card> from @supabase/ui with a <Line/> or <Bar/> component from react-chartjs-2. Use synthetic time-series by querying historical snapshots (extend SQL later) or plot single value gauge.
+4. Add loading and error states with Skeleton components.
+5. Ensure page is responsive (tailwind grid: sm:1 md:2 lg:3 columns).
+6. Add aria-labels and role="img" for accessibility.
+
+## 4. Implement User Moderation Table with deactivate/reactivate actions [pending]
+### Dependencies: 11.1
+### Description: Provide staff the ability to view all users, filter by role/status, and toggle active state.
+### Details:
+1. Create component AdminUserTable inside components/admin/UserTable.tsx using @supabase/ui Table.
+2. Add server-side API route /api/admin/users that accepts pagination & filter params; SELECT id, name, email, role, status FROM profiles ORDER BY created_at DESC.
+3. Add API route /api/admin/users/[id] (PATCH) that sets profiles.status = 'inactive' or 'active'; wrap in Supabase RLS using 'staff' role.
+4. In the table, add <Button> per row labelled "Deactivate" or "Reactivate"; onClick calls mutate via SWR mutate.
+5. Disable self-deactivation (check current user id).
+6. Show toast notifications on success/failure via @supabase/ui Toast.
+
+## 5. Add CSV export tool for user and KPI data [pending]
+### Dependencies: 11.1, 11.4
+### Description: Enable one-click CSV download of user records or KPI history from the admin interface using json2csv.
+### Details:
+1. Install json2csv npm package.
+2. Create API route /api/admin/export that accepts query param type=users|kpis. For users, reuse query from /api/admin/users (status filters supported); for kpis, dump daily snapshot table.
+3. Convert JSON results to CSV via json2csv.parse(); set headers { 'Content-Type':'text/csv', 'Content-Disposition':'attachment; filename="export-<type>-<date>.csv"' }.
+4. In AdminUserTable header add <Button icon="Download"> that hits /api/admin/export?type=users and triggers file download (use window.location.href or fetch + blob).
+5. Provide snackbar "Export started" and handle errors.
+6. For large datasets, stream rows with res.write if Next.js edge-compatible, or page through results.
+

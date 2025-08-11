@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { validateAuth } from './lib/auth/helpers'
+import { logSecurityEvent, AuditAction } from './lib/auth/audit'
 
 export async function middleware(request: NextRequest) {
   const { pathname } = request.nextUrl
@@ -46,6 +47,27 @@ export async function middleware(request: NextRequest) {
   const authResult = await validateAuth(request)
 
   if (!authResult.user) {
+    // Log unauthorized access attempt
+    if (authResult.error !== 'No authorization token provided') {
+      await logSecurityEvent(
+        {
+          id: 'anonymous',
+          email: 'anonymous',
+          role: 'mentee',
+          firstName: 'Anonymous',
+          lastName: 'User',
+        },
+        AuditAction.UNAUTHORIZED_ACCESS,
+        {
+          route: pathname,
+          error: authResult.error,
+          ipAddress: request.headers.get('x-forwarded-for')?.split(',')[0] || 
+                    request.headers.get('x-real-ip') || 
+                    'unknown',
+        }
+      )
+    }
+
     return NextResponse.json(
       {
         success: false,

@@ -1,0 +1,75 @@
+# Task ID: 7
+# Title: Scheduling & Availability System
+# Status: pending
+# Dependencies: None
+# Priority: medium
+# Description: Implement recurring slot management, booking with conflict detection, timezone handling and calendar UI endpoints.
+# Details:
+1. Table `availability` with RRULE text for recurrence.
+2. POST /api/availability creates/updates slots; validate using `rrule` npm pkg.
+3. Booking endpoint checks `EXISTS (select 1 from meetings where overlap)`.
+4. Timezone: use luxon; store all timestamps UTC.
+5. ICS generator for calendar invites.
+6. Send confirmation via MockEmailService.
+
+# Test Strategy:
+• Jest: conflicting booking returns 409.
+• Property test across 20 timezones to validate UTC normalization.
+• Cypress: create slot → book → calendar invite link appears.
+
+# Subtasks:
+## 1. Availability Recurrence Storage & CRUD Endpoint [pending]
+### Dependencies: None
+### Description: Create the `availability` table and a Next.js API route for mentors to create, update, or delete recurring availability slots expressed as RRULE strings.
+### Details:
+• DB migration: `availability(id uuid pk, mentor_id uuid fk->profiles, rrule text not null, timezone varchar(64) not null default 'UTC', created_at timestamptz default now(), updated_at timestamptz)`.
+• Add composite index `(mentor_id, timezone)`.
+• Implement POST/PUT/DELETE /api/availability (file: pages/api/availability.ts) using Supabase server-side client.
+  – Parse and validate the incoming RRULE with `rrule` npm package; return 400 for invalid.
+  – Ensure mentor_id matches authenticated user via Supabase session.
+• Return normalized RRULE string and a UUID for caller caching.
+• Update Swagger/OpenAPI doc so UI team can call this endpoint.
+
+## 2. Booking Endpoint With SQL Conflict Detection [pending]
+### Dependencies: 7.1
+### Description: Expose POST /api/bookings to reserve a concrete slot, ensuring no overlap with existing meetings or double-booking by same mentee.
+### Details:
+• DB migration: `meetings(id uuid pk, mentor_id uuid, mentee_id uuid, start_time timestamptz, end_time timestamptz, status varchar default 'confirmed')` plus index on `(mentor_id, start_time, end_time)`.
+• In /api/bookings.ts:
+  1. Accept `{mentorId, startISO, endISO}`.
+  2. BEGIN transaction.
+  3. `select exists(select 1 from meetings where mentor_id=$1 and tstzrange(start_time,end_time, '[)') && tstzrange($2,$3,'[)'))` → if true return 409.
+  4. Insert meeting row; COMMIT.
+• Use `Supabase.rpc('expand_availability',...)` (to be created in SQL) to confirm requested slot is allowed by mentor’s RRULE.
+• Return full meeting payload including UTC timestamps.
+
+## 3. Timezone Normalization Utilities [pending]
+### Dependencies: 7.1, 7.2
+### Description: Introduce a shared `time.ts` util that converts all inbound local datetimes to UTC using Luxon and exposes helpers for UI range queries.
+### Details:
+• Install `luxon` and create `libs/time.ts` with helpers: `toUTC(localISO, tz)`, `fromUTC(utcISO, tz)`.
+• Refactor /api/availability and /api/bookings to call `toUTC` before DB write.
+• Add Zod schemas storing `timezone` as IANA string.
+• Provide `propertyTimezones` array (20 common TZs) for test fuzzing.
+
+## 4. ICS Generator & Confirmation Email Service [pending]
+### Dependencies: 7.2
+### Description: Create a utility that produces calendar invite (.ics) files for each successful booking and dispatches them via MockEmailService.
+### Details:
+• Add `ics` npm pkg.
+• In `services/icsGenerator.ts` build function `createInvite(meeting)` producing byte buffer + filename.
+• Extend /api/bookings success path: after COMMIT call `createInvite`, then `MockEmailService.send({to:[mentor.email, mentee.email], subject:'Meeting Confirmed', attachments:[icsFile]})`.
+• Save generated ICS to Supabase Storage `invites/` bucket so users can re-download later via signed URL.
+
+## 5. Calendar Aggregation Endpoint for UI [pending]
+### Dependencies: 7.1, 7.2, 7.4
+### Description: Expose GET /api/calendar to return available slots and existing meetings in a single payload optimised for the React calendar component.
+### Details:
+• Query params: `mentorId`, `rangeStart`, `rangeEnd`, `viewerTimezone`.
+• Flow:
+  1. Expand mentor’s RRULE occurrences inside range via `rrule.between` in Node.
+  2. Fetch meetings in range; subtract overlapping items from availability.
+  3. Convert all UTC times to `viewerTimezone` using `fromUTC` util.
+  4. Return `{availability:[{start,end}], meetings:[{id,start,end,status}], inviteLinks:[{meetingId,url}]}`.
+• Front-end: hook `useCalendar(mentorId, range)` returns this data to plug into existing components.
+

@@ -1,0 +1,44 @@
+# Capital Factory POC - Docker Ignore Configuration
+
+# Dependencies
+node_modules
+npm-debug.log*
+
+# Next.js build output
+.next
+out
+
+# Environment files (will be handled via docker-compose)
+.env.local
+.env.development.local
+.env.test.local
+.env.production.local
+
+# Git and IDE
+.git
+.gitignore
+.DS_Store
+.vscode
+.cursor
+
+# Testing and reports
+coverage
+test-reports
+cypress/videos
+cypress/screenshots
+*.log
+
+# Documentation and planning
+docs
+planning-docs
+*.md
+NEXT_AGENT_PROMPT.md
+
+# Development files
+.swc
+.taskmaster
+dev.log
+
+# Build artifacts
+dist
+build

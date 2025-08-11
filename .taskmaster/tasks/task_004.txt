@@ -1,0 +1,112 @@
+# Task ID: 4
+# Title: Authentication & RBAC
+# Status: pending
+# Dependencies: None
+# Priority: medium
+# Description: Integrate Supabase Auth with JWT sessions, Airtable e-mail verification, and middleware enforcing role-based paths.
+# Details:
+1. Enable email+password provider in Supabase; turn on JWT expiry 24h.
+2. On signup, call Airtable mock/real endpoint to verify record before `supabase.auth.signUp`.
+3. Next.js middleware.ts:
+   ```ts
+   import { createMiddlewareSupabaseClient } from '@supabase/auth-helpers-nextjs';
+   export async function middleware(req){ /* redirect if !session */ }
+   ```
+4. Add role claim inside `supabase.auth.admin.updateUser` after signup.
+5. Session refresh handler on /api/auth/refresh.
+
+# Test Strategy:
+• Cypress E2E: signup, email confirmation stubbed, login.
+• Jest: decode JWT and assert `role` claim.
+• Negative test: unverified email returns 401.
+
+# Subtasks:
+## 1. Configure Supabase Auth & JWT Settings [pending]
+### Dependencies: None
+### Description: Enable email-password authentication and set JWT expiry to 24 h in the Supabase project. Check keys are exposed to the Next.js runtime and shared helper. Commit infra changes.
+### Details:
+1. In Supabase dashboard → Auth → Settings: enable "Email" provider, set "JWT expiration" to 86400 seconds.
+2. Add SUPABASE_JWT_SECRET to the project’s 1Password vault and .env.example.
+3. Update `/lib/supabase.ts` to read service-role key from `process.env.SUPABASE_SERVICE_ROLE_KEY` for privileged calls.
+4. Run `supabase secrets set JWT_SECRET=...` for local emulation.
+5. Document the above steps in `docs/auth.md` so new developers can reproduce.
+6. Commit migration of any auth config in `supabase/config.toml` if the CLI picks it up.
+
+## 2. Create Secure Signup API With Airtable Email Verification [pending]
+### Dependencies: 4.1
+### Description: Implement `/api/auth/signup` route that validates the user’s email against an Airtable mentors/mentees table (real or mock) before calling `supabase.auth.signUp`.
+### Details:
+1. Add `AIRTABLE_BASE_ID`, `AIRTABLE_API_KEY`, `AIRTABLE_TABLE` env vars.
+2. Create utility `/lib/airtableClient.ts` using `@airtable/blocks` or simple fetch.
+3. In `pages/api/auth/signup.ts`:
+   a. Receive `{ email, password }` (plus optional profile fields).
+   b. Query Airtable: `SELECT email WHERE email = $1 AND verified = TRUE`.
+   c. If 404 → `res.status(401).json({ error: 'UNVERIFIED_EMAIL' })`.
+   d. Else call `supabase.auth.signUp({ email, password, emailRedirectTo: NEXT_PUBLIC_BASE_URL+'/auth/callback' })`.
+   e. Return session/user if present.
+4. Rate-limit endpoint with `next-rate-limit` (5/min per IP).
+
+## 3. Assign Custom Role Claim After Successful Signup [pending]
+### Dependencies: 4.2
+### Description: Upon successful signup, elevate user metadata with a `role` claim (mentor | mentee | admin) sourced from Airtable and persist via service-role key.
+### Details:
+1. Extend `signup.ts` flow: after `supabase.auth.signUp`, fetch role from Airtable record.
+2. Instantiate admin client: `createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, { auth: { persistSession:false }})`.
+3. Call `supabase.auth.admin.updateUserById(uid, { user_metadata: { role } })`.
+4. Enable "JWT Claims" in Supabase Auth → Additional Settings: map `user_metadata.role` to `jwt.claims.role`.
+5. For local dev with CLI, add to `supabase/config.toml`: `JWT_CLAIMS_NAMESPACE = "https://cf.example.com"` if required.
+6. Return enriched user back to frontend.
+
+## 4. Implement Next.js Middleware for Session & RBAC Path Enforcement [pending]
+### Dependencies: 4.1, 4.3
+### Description: Create `middleware.ts` to gate routes based on authentication presence and role-based prefixes ( /mentor/* , /mentee/* , /admin/* ).
+### Details:
+1. `middleware.ts` at repo root:
+   ```ts
+   import { NextResponse } from 'next/server';
+   import { createMiddlewareSupabaseClient } from '@supabase/auth-helpers-nextjs';
+
+   export async function middleware(req: NextRequest) {
+     const res = NextResponse.next();
+     const supabase = createMiddlewareSupabaseClient({ req, res });
+     const { data: { session } } = await supabase.auth.getSession();
+
+     const url = req.nextUrl.clone();
+     const pathRole = url.pathname.split('/')[1]; // '', mentor, mentee, admin
+
+     if (!session) {
+       url.pathname = '/login';
+       return NextResponse.redirect(url);
+     }
+
+     const userRole = session.user.user_metadata.role;
+     if (['mentor','mentee','admin'].includes(pathRole) && pathRole !== userRole && userRole!=='admin') {
+       url.pathname = '/403';
+       return NextResponse.rewrite(url);
+     }
+     return res;
+   }
+   export const config = { matcher: ['/(mentor|mentee|admin)(.*)'] };
+   ```
+2. Create `/pages/403.tsx` simple error page.
+3. Update docs on protected route conventions.
+
+## 5. Session Refresh Endpoint & Token Utilities [pending]
+### Dependencies: 4.1, 4.3
+### Description: Expose `/api/auth/refresh` to refresh Supabase session on the client, add helper to decode/verify JWT and wire auto-refresh in SWR hooks.
+### Details:
+1. Add `/pages/api/auth/refresh.ts`:
+   ```ts
+   import { supabase } from '@/lib/supabase';
+   export default async function handler(req, res){
+     const { refresh_token } = JSON.parse(req.body);
+     const { data, error } = await supabase.auth.refreshSession({ refresh_token });
+     if(error) return res.status(401).json({ error: error.message });
+     return res.status(200).json(data);
+   }
+   ```
+2. Create `/lib/jwt.ts` with `export const decodeJwt = (token:string)=>jwtDecode(token)`.
+3. In `_app.tsx`, configure `supabase.auth.onAuthStateChange` to call refresh endpoint when `expires_at < Date.now()/1000 + 60`.
+4. Ensure session refresh updates local storage and SWR cache.
+5. Update README with refresh logic explanation.
+

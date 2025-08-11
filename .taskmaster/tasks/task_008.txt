@@ -1,0 +1,73 @@
+# Task ID: 8
+# Title: Reputation Engine
+# Status: pending
+# Dependencies: None
+# Priority: medium
+# Description: Calculate mentor reputation from attendance, response time and implicit feedback; expose via API and enforce premium access.
+# Details:
+1. Cron job (supabase scheduled functions) runs nightly:
+   • attendanceScore, responseScore, feedbackScore ⇒ reputation.
+2. Write to `reputation_snapshots` and update user.reputation.
+3. RLS check in policy: `reputation > 80` for premium route.
+4. Trend chart data API /api/reputation/history.
+
+# Test Strategy:
+• Seed meetings with various states, run job, assert computed values.
+• Attempt API call with low reputation user – expect 403.
+• Snapshot test for trend JSON shape.
+
+# Subtasks:
+## 1. Implement Reputation Scoring SQL Functions & Views [pending]
+### Dependencies: None
+### Description: Create PostgreSQL functions that calculate attendanceScore, responseScore, feedbackScore and combine them into a single reputation value.
+### Details:
+• Create `calc_attendance_score(mentor_id UUID)` that returns DECIMAL based on percent of attended meetings in last 90 days.
+• Create `calc_response_score(mentor_id UUID)` that returns DECIMAL using AVG(minutes_to_first_reply) inverted to 0-100 scale.
+• Create `calc_feedback_score(mentor_id UUID)` that averages 1-5 star ratings from `feedback` table and rescales to 0-100.
+• Create `calc_reputation(mentor_id UUID)` that calls above three and returns weighted sum (e.g., 0.4, 0.3, 0.3).
+• Add `view mentor_reputation_live` selecting mentor_id, individual scores and combined reputation for ad-hoc queries.
+• Add indexes on meetings(mentor_id, status) and feedback(mentor_id) to keep function execution fast.
+
+## 2. Create Nightly Supabase Edge Function & Cron [pending]
+### Dependencies: 8.1
+### Description: Set up a scheduled Edge Function that executes nightly to snapshot reputations and update the users table.
+### Details:
+• scaffold `supabase/functions/reputationCron/index.ts`.
+• Query `mentor_reputation_live` for all mentors.
+• For each row: INSERT INTO `reputation_snapshots` (mentor_id, attendance, response, feedback, reputation, captured_at)
+  ON CONFLICT ON CONSTRAINT uniq_mentor_date DO UPDATE SET …
+• Update `users` table: `UPDATE users SET reputation = new.reputation WHERE id = mentor_id;`
+• Add `supabase.toml` cron entry: `schedule: "0 3 * * *"`.
+• Log execution metrics via `console.log` for Supabase Logs dashboard.
+
+## 3. Develop Reputation History API Endpoint [pending]
+### Dependencies: 8.2
+### Description: Expose GET /api/reputation/history that returns time-series snapshots for the authenticated mentor.
+### Details:
+• In Next.js `/pages/api/reputation/history.ts`, initialize Supabase client with auth cookie.
+• Require `role=mentor`.
+• Query `reputation_snapshots` for the user ordered by captured_at ASC, limit 180 (6 months).
+• Shape response: `{ data: [{date, attendance, response, feedback, reputation}], currentReputation }`.
+• Add simple in-memory (per-Vercel instance) 10-min cache keyed by user.id to reduce traffic.
+
+## 4. Enforce Premium Access via RLS & Middleware [pending]
+### Dependencies: 8.2
+### Description: Gate premium database rows and Next.js routes by reputation > 80.
+### Details:
+• In Supabase SQL, add policy on relevant premium tables (e.g., `premium_resources`):
+  `CREATE POLICY premium_reputation_check ON premium_resources FOR SELECT USING ( (SELECT reputation FROM users WHERE id = auth.uid()) > 80 );`
+• For non-DB routes, add Next.js middleware `middleware.ts` that fetches user.reputation from Supabase session; if <80, redirect to /upgrade or return 403 JSON for API routes.
+• Document required env var `PREMIUM_MIN_REPUTATION=80` for easy tuning.
+
+## 5. Automated CI Test Harness for Reputation Engine [pending]
+### Dependencies: 8.2, 8.3, 8.4
+### Description: Build scripts and tests that seed data, run the cron job, and validate reputation logic and premium gating in CI.
+### Details:
+• Extend existing mock seeding script to create meetings with varied attendance, messages with differing response times, and feedback entries.
+• Add npm script `npm run test:reputation` executing:
+  1. `node scripts/seedMock.ts --small`
+  2. `supabase db reset && supabase db push`
+  3. `supabase functions invoke reputationCron`
+  4. Jest tests:  ▸ verify users.reputation matches manual calc  ▸ call /api/reputation/history and snapshot JSON  ▸ assert premium RLS deny/allow cases.
+• Configure GitHub Actions job that installs Supabase CLI, sets up Postgres service, and runs the script.
+

@@ -1,0 +1,67 @@
+# Task ID: 10
+# Title: Multi-channel Notification System
+# Status: pending
+# Dependencies: None
+# Priority: medium
+# Description: Deliver in-app, email and SMS alerts with user preferences for all time-sensitive events.
+# Details:
+1. Table `notification_preferences`.
+2. Service wrapper: sendInApp, sendEmail, sendSMS(Twilio/mock).
+3. Event bus using supabase.realtime to broadcast.
+4. UI Badge component subscribes to `notifications` channel.
+
+# Test Strategy:
+• Unit mock Twilio – assert payload.
+• Real-time test: create notification, browser receives within 1s.
+• Preference test: disabled channel is skipped.
+
+# Subtasks:
+## 1. Create notification schema & RLS [pending]
+### Dependencies: None
+### Description: Add `notifications` and `notification_preferences` tables plus policies guaranteeing that users can only access their own rows.
+### Details:
+• Write SQL migration in /supabase/migrations/: 
+  - notifications(id uuid pk default gen_random_uuid(), user_id uuid fk users not null, event_type text, payload jsonb, read_at timestamptz, created_at timestamptz default now());
+  - notification_preferences(user_id uuid pk fk users, in_app boolean default true, email boolean default true, sms boolean default false, updated_at timestamptz default now());
+• Insert default preference row via INSERT … ON CONFLICT in a seed script.
+• RLS: enable row level security and add policies allowing owners to SELECT/UPDATE their own rows; allow service-role to INSERT.
+
+## 2. Implement NotificationService wrapper [pending]
+### Dependencies: 10.1
+### Description: Add a server-side TypeScript module exposing sendInApp, sendEmail and sendSMS functions that respect user preferences.
+### Details:
+• In /services/NotificationService.ts export async methods:
+  - fetch prefs with `supabase.from('notification_preferences').select()`.
+  - sendInApp: insert into `notifications` table.
+  - sendEmail: use nodemailer (or Resend) with HTML template; skip when process.env.MOCK_MODE.
+  - sendSMS: integrate Twilio SDK; when MOCK_MODE, push payload into global mock array.
+• Provide helper `notify(userId, eventType, payload)` that calls each channel conditionally.
+
+## 3. Wire event bus & database triggers [pending]
+### Dependencies: 10.1, 10.2
+### Description: Publish domain events to NotificationService and broadcast new notifications through Supabase Realtime.
+### Details:
+• Add Postgres trigger: `CREATE TRIGGER broadcast_notification AFTER INSERT ON notifications FOR EACH ROW EXECUTE PROCEDURE supabase_realtime.broadcast();`
+• Create /lib/eventBus.ts that exports `emit(eventName, payload)` and listeners map.
+• Register listeners for important events (meeting_booked, feedback_submitted, slot_cancelled) that call `NotificationService.notify` with templated messages.
+• Fire `emit` inside existing endpoints (e.g., booking API route).
+
+## 4. Frontend in-app notification UI [pending]
+### Dependencies: 10.3
+### Description: Consume realtime channel, update state, and render Badge + dropdown list with read/unread handling.
+### Details:
+• Create React hook `useNotifications` that subscribes: `supabase.channel('public:notifications:user_id=eq.${session.user.id}')`.
+• Maintain Zustand/Context store { items, unreadCount }.
+• Integrate Badge component in Header: display unreadCount.
+• Build NotificationList component showing message, timestamp, CTA; on open mark row read via RPC `update notifications set read_at = now() where id = ?`.
+• Add skeleton loading and error states.
+
+## 5. User preference management UI & end-to-end validation [pending]
+### Dependencies: 10.1, 10.2, 10.4
+### Description: Allow users to edit channel preferences and validate full delivery pipeline.
+### Details:
+• Add Settings → Notifications page with three toggles (In-App, Email, SMS) bound to `notification_preferences` row via Supabase `upsert`.
+• Disable unchecked channels visually.
+• Update NotificationService tests to cover preference changes.
+• Write Cypress E2E: user disables SMS, triggers event, assert Twilio mock array length === 0 while in-app/email still arrive.
+

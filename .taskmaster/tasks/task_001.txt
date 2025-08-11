@@ -1,0 +1,100 @@
+# Task ID: 1
+# Title: Supabase & Environment Configuration
+# Status: pending
+# Dependencies: None
+# Priority: medium
+# Description: Wire up Supabase database and service keys to the existing Next.js/TypeScript codebase and prepare core utilities for database access in both mock and production modes.
+# Details:
+1. Install @supabase/supabase-js and supabase CLI.
+2. Add .env.local with SUPABASE_URL, SUPABASE_ANON_KEY, SUPABASE_SERVICE_ROLE_KEY, MOCK_MODE=true.
+3. Create /lib/supabase.ts:
+   ```ts
+   import { createClient } from '@supabase/supabase-js';
+   export const supabase = createClient(process.env.SUPABASE_URL!, process.env.MOCK_MODE==='true'? 'mock-key' : process.env.SUPABASE_ANON_KEY!);
+   ```
+4. Add Supabase CLI migration folder and initial migration.
+5. Document dev/prod set-up in README.
+
+# Test Strategy:
+• ENV validation unit test using jest to assert required vars present.
+• Run `supabase start` in CI and ping `supabase.rpc('health')` – expect 200.
+• Snapshot test generated client instance.
+
+# Subtasks:
+## 1. Install Supabase SDK & CLI [pending]
+### Dependencies: None
+### Description: Add the official Supabase JS client and Supabase CLI to the project so local commands and TypeScript code can compile and run.
+### Details:
+1. Run `npm install @supabase/supabase-js` and `npm install -D supabase` (CLI package).
+2. Add NPM scripts:
+   "scripts": {
+     "supabase": "supabase",
+     "supabase:start": "supabase start",
+     "supabase:stop": "supabase stop",
+     "supabase:db:reset": "supabase db reset"
+   }
+3. Commit lock-file to ensure deterministic installs.
+
+## 2. Create & Validate Environment Configuration [pending]
+### Dependencies: 1.1
+### Description: Introduce .env files and a runtime validator to guarantee required Supabase variables exist for both mock and prod modes.
+### Details:
+1. Add `.env.example` with placeholders: SUPABASE_URL=, SUPABASE_ANON_KEY=, SUPABASE_SERVICE_ROLE_KEY=, MOCK_MODE=true.
+2. Copy to `.env.local` for dev use.
+3. Install `npm i -D zod dotenv`.
+4. Create `/lib/env.ts`:
+   ```ts
+   import 'dotenv/config';
+   import { z } from 'zod';
+   const envSchema = z.object({
+     SUPABASE_URL: z.string().url(),
+     SUPABASE_ANON_KEY: z.string().nonempty(),
+     SUPABASE_SERVICE_ROLE_KEY: z.string().nonempty(),
+     MOCK_MODE: z.enum(['true','false']).default('false')
+   });
+   export const env = envSchema.parse(process.env);
+   ```
+5. Add `env.d.ts` so TS recognises these keys.
+
+## 3. Implement Supabase Client with Mock Support [pending]
+### Dependencies: 1.2
+### Description: Expose a single typed Supabase client instance that switches keys when MOCK_MODE is enabled and is tree-shakeable in the browser.
+### Details:
+1. Create `/lib/supabase.ts`:
+   ```ts
+   import { createClient, SupabaseClient } from '@supabase/supabase-js';
+   import { env } from './env';
+   const anonOrMockKey = env.MOCK_MODE === 'true' ? 'mock-key' : env.SUPABASE_ANON_KEY;
+   export const supabase: SupabaseClient = createClient(env.SUPABASE_URL, anonOrMockKey, {
+     auth: { persistSession: true },
+   });
+   ```
+2. Provide a helper `getServiceSupabase()` returning a SERVICE_ROLE keyed client for server-side code only.
+3. Add `/*#__PURE__*/` comments to encourage dead-code elimination when bundling.
+
+## 4. Initialize Supabase Project & Base Migration [pending]
+### Dependencies: 1.1, 1.2
+### Description: Spin up a local Supabase instance, link the repository, and scaffold the first migration so the database can be iterated with version control.
+### Details:
+1. Run `npx supabase init` to create the `/supabase` directory.
+2. Configure `supabase/config.toml` to read env vars for URL/keys.
+3. Start local stack with `npm run supabase:start` (Docker infra)
+4. Generate initial migration: `npx supabase migration new init` and commit the empty baseline SQL.
+5. Add `npm run migrate` => `supabase db push`.
+6. Ensure `.dockerignore` and `.gitignore` updated (e.g., ignore volumes).
+
+## 5. Documentation & CI Integration [pending]
+### Dependencies: 1.3, 1.4
+### Description: Document setup steps and enforce environment & Supabase health checks in the existing CI pipeline.
+### Details:
+1. Expand README:
+   • Local development: prerequisites (Docker), commands to start/stop Supabase.
+   • How to obtain prod keys and where to place them (.env.*).
+2. Add badge matrix (Node, Supabase) and link to Supabase docs.
+3. Update GitHub Action `ci.yml`:
+   - Cache NPM.
+   - Spin up Supabase service using `supabase start`.
+   - Run `npm test` which now executes env validation and client snapshot tests.
+4. Add warning in README about NEVER committing service role key.
+5. Open PR with CODEOWNERS requesting at least one reviewer for env changes.
+

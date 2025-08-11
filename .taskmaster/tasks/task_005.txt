@@ -1,0 +1,73 @@
+# Task ID: 5
+# Title: User Profile Management APIs
+# Status: pending
+# Dependencies: None
+# Priority: medium
+# Description: Create REST/GraphQL endpoints for profile CRUD, enrichment pipeline and Elasticsearch-powered search.
+# Details:
+1. API Routes /api/profile [GET,POST,PATCH,DELETE].
+2. ProfileEnricher service pulls from MockLinkedIn & MockPitch and writes to profile_enrichment table.
+3. Elasticsearch: deploy Elastic Cloud free tier, index `profiles` with skills, bio, tags.
+4. Profile completion score calculated via weighted field presence.
+5. Type-safe hooks via react-query.
+
+# Test Strategy:
+• Supertest integration tests for each HTTP verb.
+• Simulate enrichment job – expect index updated.
+• Search test: query by skill returns ≥1 result.
+
+# Subtasks:
+## 1. Build Profile Service Layer & Completion Score Logic [pending]
+### Dependencies: None
+### Description: Create type-safe service functions that wrap Supabase profile table access and centralize profile business rules, including weighted completion-score calculation.
+### Details:
+• Create /lib/profileService.ts exporting async functions: listProfiles, getProfile(id), createProfile(data), updateProfile(id,data), deleteProfile(id).
+• Define ProfileInput and Profile DTOs with zod; reuse generated DB types where possible.
+• Add computeCompletionScore(profile):number using weights {avatar:10,bio:20,skills:30,availability:10,tags:20,socialLinks:10}; persist score in profiles.completion_score (add column via Supabase migration if not yet present).
+• Ensure every create/update passes through score computation before commit.
+• Integrate Supabase row-level security: only owner or admin may mutate; mentors/mentees may read public fields.
+• Provide typings so downstream routes and hooks infer return types automatically.
+
+## 2. Expose REST & GraphQL CRUD Endpoints for Profiles [pending]
+### Dependencies: 5.1
+### Description: Add API routes and GraphQL schema/resolvers that surface profile CRUD operations using the service layer, secured by Supabase Auth middleware.
+### Details:
+• REST: under /pages/api/profile/index.ts implement GET(list)/POST(create); under /pages/api/profile/[id].ts implement GET(single), PATCH(update), DELETE(remove).
+• Parse/validate body with zod, call profileService methods, and return JSON with proper HTTP codes.
+• GraphQL: install @graphql-yoga/node; create /pages/api/graphql.ts. Define typeDefs for Profile, Query {profiles, profile(id)} and Mutation {createProfile, updateProfile, deleteProfile}.
+• Reuse profileService inside resolvers; map Supabase auth UID to owner checks.
+• Add rate-limiting middleware to prevent abuse.
+• Document endpoint examples in README.
+
+## 3. Implement Profile Enrichment Background Job [pending]
+### Dependencies: 5.1
+### Description: Create a scheduled worker that fetches extra data from MockLinkedIn & MockPitch, stores it in profile_enrichment, and refreshes profiles & search index.
+### Details:
+• Add /jobs/profileEnricher.ts; schedule with `npm run enrich` and optionally GitHub Actions cron.
+• Query Supabase for profiles missing enrichment or updated_at > 24h.
+• For each, call MockLinkedInService.getProfile(uid) & MockPitchService.getPitch(uid); merge results.
+• Upsert into profile_enrichment table and update profiles (e.g., skills, tags) via profileService.update, triggering new completion score.
+• Emit "PROFILE_UPDATED" event on a lightweight Node EventEmitter so search indexer (subtask 4) can subscribe without tight coupling.
+
+## 4. Set Up Elasticsearch Index & Search Endpoint [pending]
+### Dependencies: 5.1, 5.3
+### Description: Provision Elastic Cloud, create mappings, build indexing utilities, and expose /api/profile/search endpoint leveraging enriched profile data.
+### Details:
+• Deploy Elastic Cloud free tier; store endpoint/creds in .env (ELASTIC_URL, ELASTIC_API_KEY).
+• Add /lib/searchIndexer.ts with functions initClient(), indexProfile(profile), deleteProfile(id), searchProfiles(query).
+• Define index `profiles` with mappings: id (keyword), name(text), bio(text), skills(text), tags(text), completion_score(float).
+• Write scripts/initialIndexSync.ts to pull all current profiles and bulk index.
+• Subscribe to EventEmitter from 5.3 and on profile create/update/delete call respective indexer functions.
+• Implement /pages/api/profile/search.ts accepting q and optional skill/tag filters, returning hits sorted by completion_score desc.
+
+## 5. Generate Type-Safe React Query Hooks for Profile Operations [pending]
+### Dependencies: 5.2, 5.4
+### Description: Create reusable, fully-typed hooks wrapping REST/GraphQL endpoints to be consumed by existing UI components.
+### Details:
+• Install @tanstack/react-query and react-query devtools.
+• Use openapi-typescript for REST schemas or GraphQL Code Generator for GraphQL to auto-produce TS types.
+• Implement hooks: useProfiles(), useProfile(id), useCreateProfile(), useUpdateProfile(), useDeleteProfile(), useSearchProfiles(q).
+• Configure react-query QueryClient provider in _app.tsx.
+• Add optimistic update in useUpdateProfile and cache invalidation across hooks.
+• Export hooks from /hooks/profile.ts for UI consumption (Header, Sidebar, ProfileCard, MatchCard).
+

@@ -1,0 +1,80 @@
+# Task ID: 12
+# Title: End-to-End Integration & QA
+# Status: pending
+# Dependencies: None
+# Priority: medium
+# Description: Connect UI components to APIs, write comprehensive tests, accessibility & performance audits.
+# Details:
+1. Wire Header/Sidebar/ProfileCard/MatchCard using SWR hooks.
+2. Add optimistic mutations and error boundaries.
+3. Supabase subscriptions for real-time updates (e.g., new match).
+4. Jest + React Testing Library unit tests (≥80% coverage).
+5. Cypress E2E scenarios: signup→match→book→meet.
+6. Lighthouse CI: target <1s TTI.
+7. axe-core accessibility pass.
+
+# Test Strategy:
+• Coverage threshold gate in CI.
+• E2E pipeline runs on PR – all workflows green.
+• Lighthouse score asserted ≥90 perf, ≥95 a11y.
+
+# Subtasks:
+## 1. Connect UI Components to API via SWR [pending]
+### Dependencies: None
+### Description: Wire existing Header, Sidebar, ProfileCard and MatchCard components to Supabase-backed API endpoints using SWR hooks with optimistic updates and error boundaries.
+### Details:
+1. Install swr@latest.
+2. Create `/hooks/useProfile.ts`, `/hooks/useMatches.ts`, etc. that call `/api/profile` and `/api/match` with fetcher wrapped in `withSupabaseAuth`.
+3. Implement optimistic `mutate` for profile update & match creation; rollback on error.
+4. Wrap page root in `<ErrorBoundary>` (react-error-boundary) and expose `retry`.
+5. Inject hooks into components, replacing placeholder props.
+6. Verify TypeScript types align with backend DTOs.
+
+## 2. Add Supabase Realtime Subscriptions [pending]
+### Dependencies: 12.1
+### Description: Enable live updates (e.g., new match notifications) by subscribing to Supabase channel events and merging them into SWR caches.
+### Details:
+1. Enable `realtime` on `matches` table in Supabase.
+2. Create `/lib/realtimeClient.ts` using `supabase.channel('matches')` listening for `INSERT` and `UPDATE`.
+3. In `useMatches.ts`, register listener in `useEffect` → on event, `mutate()` SWR key.
+4. Show toast using `react-hot-toast` when new match arrives.
+5. Dispose listeners on unmount to avoid memory leaks.
+
+## 3. Unit & Component Test Coverage ≥80% [pending]
+### Dependencies: 12.1, 12.2
+### Description: Write Jest + React Testing Library suites to reach 80% coverage for hooks, components, and error boundaries.
+### Details:
+1. Configure jest with ts-jest, jest-dom, @testing-library/react.
+2. Add coverageThreshold in jest.config.
+3. Stub Supabase and realtime via msw + jest mocks.
+4. Tests:
+   • Render ProfileCard with mocked data.
+   • Simulate optimistic update and verify rollback.
+   • ErrorBoundary captures thrown error and renders fallback.
+5. Add `yarn test:ci` script that fails if threshold unmet; integrate into GitHub Actions.
+
+## 4. Cypress End-to-End Flow: signup → match → book → meet [pending]
+### Dependencies: 12.1, 12.2, 12.3
+### Description: Automate the critical user journey across signup, matching, booking, and meeting creation within mocked or test Supabase environment.
+### Details:
+1. Install Cypress@latest and cypress-supabase-auth helper.
+2. Seed database via existing mock script before tests.
+3. Write spec `mentorMenteeFlow.cy.ts`:
+   a. Visit /signup, create mentee.
+   b. Complete onboarding profile.
+   c. Request match → assert MatchCard appears.
+   d. Click "Book" → verify calendar modal and booking record.
+   e. Simulate meeting start.
+4. Stub emails & calendars via mocks.
+5. Add Cypress GitHub Action workflow; fail PR if any spec red.
+
+## 5. Performance & Accessibility CI Audits [pending]
+### Dependencies: 12.4
+### Description: Integrate Lighthouse CI (perf <1 s TTI) and axe-core automated accessibility checks (≥95 score) into pipeline, fix any identified issues.
+### Details:
+1. Add `@lhci/cli` and `cypress-axe`.
+2. Configure `lighthouserc.js` with budgets and assertions.
+3. In Cypress afterEach, run `cy.injectAxe(); cy.checkA11y();` on main pages.
+4. Address failures: lazy-load images, add aria labels, prefer `prefers-reduced-motion`.
+5. Add `yarn audit:ci` script chaining LHCI collect + upload; gate PR if scores below thresholds.
+

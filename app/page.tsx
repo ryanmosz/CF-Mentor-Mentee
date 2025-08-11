@@ -1,111 +1,227 @@
 import Link from 'next/link'
+import { Navigation } from '@/components/navigation'
+import { MenteeDashboard } from '@/components/mentee-dashboard'
+import { MentorDashboard } from '@/components/mentor-dashboard'
+import { useDemoUser } from '@/lib/demo-user-context'
+import { getDemoUser } from '@/lib/demo-user-context'
 
 export default function HomePage() {
+  // Check if we're in demo mode or determine user type
+  const isDemoMode = process.env.DEMO_MODE === 'true'
+  const serverUser = getDemoUser()
+  
+  // If it's a mentee, render mentee-specific dashboard
+  if (serverUser.role === 'mentee' || process.env.USER_ROLE === 'mentee') {
+    return <MenteeDashboard />
+  }
+
+  // If it's a mentor, render mentor-specific dashboard  
+  if (serverUser.role === 'mentor' || process.env.USER_ROLE === 'mentor') {
+    return <MentorDashboard />
+  }
+
+  // Default mentor/admin dashboard
+  const dashboardStats = {
+    totalMatches: 12,
+    pendingMeetings: 3,
+    completedMeetings: 8,
+    reputationScore: 4.8
+  }
+
+  const upcomingMeetings = [
+    {
+      id: 1,
+      mentorName: 'Mike Rodriguez',
+      date: '2024-12-26',
+      time: '2:00 PM',
+      topic: 'Growth Strategy'
+    },
+    {
+      id: 2,
+      mentorName: 'Jennifer Kim',
+      date: '2024-12-28',
+      time: '10:00 AM',
+      topic: 'Financial Planning'
+    }
+  ]
+
+  const recentMatches = [
+    {
+      id: 1,
+      name: 'Sarah Chen',
+      role: 'VP Engineering',
+      company: 'TechStart',
+      matchScore: 95
+    },
+    {
+      id: 2,
+      name: 'David Park',
+      role: 'CTO',
+      company: 'HealthTech',
+      matchScore: 88
+    }
+  ]
+
   return (
-    <div className="container mx-auto px-4 py-16">
-      <div className="mx-auto max-w-4xl text-center">
-        <h1 className="text-4xl font-bold tracking-tight text-gray-900 sm:text-6xl">
-          Capital Factory
-          <span className="block text-blue-600">Mentor Network</span>
-        </h1>
-
-        <p className="mt-6 text-lg leading-8 text-gray-600">
-          Connect with experienced mentors and promising entrepreneurs in the
-          Capital Factory ecosystem. Our AI-powered platform creates meaningful
-          matches based on expertise, goals, and availability.
-        </p>
-
-        <div className="mt-10 flex items-center justify-center gap-x-6">
-          <Link
-            href="/matches"
-            className="rounded-md bg-blue-600 px-3.5 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-blue-500 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600"
-          >
-            Find Mentors
-          </Link>
-          <Link
-            href="/profile/edit"
-            className="text-sm font-semibold leading-6 text-gray-900"
-          >
-            Create Profile <span aria-hidden="true">→</span>
-          </Link>
-        </div>
-
-        <div className="mt-16 grid grid-cols-1 gap-8 sm:grid-cols-3">
-          <div className="text-center">
-            <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-md bg-blue-100">
-              <svg
-                className="h-6 w-6 text-blue-600"
-                fill="none"
-                viewBox="0 0 24 24"
-                strokeWidth="1.5"
-                stroke="currentColor"
-              >
-                <path
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  d="M18 18.72a9.094 9.094 0 003.741-.479 3 3 0 00-4.682-2.72m.94 3.198l.001.031c0 .225-.012.447-.037.666A11.944 11.944 0 0112 21c-2.17 0-4.207-.576-5.963-1.584A6.062 6.062 0 016 18.719m12 0a5.971 5.971 0 00-.941-3.197m0 0A5.995 5.995 0 0012 12.75a5.995 5.995 0 00-5.058 2.772m0 0a3 3 0 00-4.681 2.72 8.986 8.986 0 003.74.477m.94-3.197a5.971 5.971 0 00-.94 3.197M15 6.75a3 3 0 11-6 0 3 3 0 016 0zm6 3a2.25 2.25 0 11-4.5 0 2.25 2.25 0 014.5 0zm-13.5 0a2.25 2.25 0 11-4.5 0 2.25 2.25 0 014.5 0z"
-                />
-              </svg>
+    <div className="min-h-screen bg-gray-50">
+      <Navigation />
+      
+      <div className="py-10">
+        <header className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+          <h1 className="text-3xl font-bold leading-tight text-gray-900">Dashboard</h1>
+        </header>
+        
+        <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 mt-8">
+          {/* Stats Grid */}
+          <div className="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-4 mb-8">
+            <div className="bg-white overflow-hidden shadow rounded-lg">
+              <div className="p-5">
+                <div className="flex items-center">
+                  <div className="flex-shrink-0">
+                    <div className="w-8 h-8 bg-blue-500 rounded-md flex items-center justify-center">
+                      <svg className="w-5 h-5 text-white" fill="currentColor" viewBox="0 0 20 20">
+                        <path d="M13 6a3 3 0 11-6 0 3 3 0 016 0zM18 8a2 2 0 11-4 0 2 2 0 014 0zM14 15a4 4 0 00-8 0v3h8v-3z" />
+                      </svg>
+                    </div>
+                  </div>
+                  <div className="ml-5 w-0 flex-1">
+                    <dl>
+                      <dt className="text-sm font-medium text-gray-500 truncate">Total Matches</dt>
+                      <dd className="text-lg font-medium text-gray-900">{dashboardStats.totalMatches}</dd>
+                    </dl>
+                  </div>
+                </div>
+              </div>
             </div>
-            <h3 className="mt-4 text-lg font-medium text-gray-900">
-              AI Matching
-            </h3>
-            <p className="mt-2 text-sm text-gray-600">
-              Our algorithm matches you with mentors based on expertise, goals,
-              and mutual interests.
-            </p>
+
+            <div className="bg-white overflow-hidden shadow rounded-lg">
+              <div className="p-5">
+                <div className="flex items-center">
+                  <div className="flex-shrink-0">
+                    <div className="w-8 h-8 bg-yellow-500 rounded-md flex items-center justify-center">
+                      <svg className="w-5 h-5 text-white" fill="currentColor" viewBox="0 0 20 20">
+                        <path fillRule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm1-12a1 1 0 10-2 0v4a1 1 0 00.293.707l2.828 2.829a1 1 0 101.415-1.415L11 9.586V6z" clipRule="evenodd" />
+                      </svg>
+                    </div>
+                  </div>
+                  <div className="ml-5 w-0 flex-1">
+                    <dl>
+                      <dt className="text-sm font-medium text-gray-500 truncate">Pending Meetings</dt>
+                      <dd className="text-lg font-medium text-gray-900">{dashboardStats.pendingMeetings}</dd>
+                    </dl>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div className="bg-white overflow-hidden shadow rounded-lg">
+              <div className="p-5">
+                <div className="flex items-center">
+                  <div className="flex-shrink-0">
+                    <div className="w-8 h-8 bg-green-500 rounded-md flex items-center justify-center">
+                      <svg className="w-5 h-5 text-white" fill="currentColor" viewBox="0 0 20 20">
+                        <path fillRule="evenodd" d="M16.707 5.293a1 1 0 010 1.414l-8 8a1 1 0 01-1.414 0l-4-4a1 1 0 011.414-1.414L8 12.586l7.293-7.293a1 1 0 011.414 0z" clipRule="evenodd" />
+                      </svg>
+                    </div>
+                  </div>
+                  <div className="ml-5 w-0 flex-1">
+                    <dl>
+                      <dt className="text-sm font-medium text-gray-500 truncate">Completed</dt>
+                      <dd className="text-lg font-medium text-gray-900">{dashboardStats.completedMeetings}</dd>
+                    </dl>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div className="bg-white overflow-hidden shadow rounded-lg">
+              <div className="p-5">
+                <div className="flex items-center">
+                  <div className="flex-shrink-0">
+                    <div className="w-8 h-8 bg-purple-500 rounded-md flex items-center justify-center">
+                      <svg className="w-5 h-5 text-white" fill="currentColor" viewBox="0 0 20 20">
+                        <path d="M9.049 2.927c.3-.921 1.603-.921 1.902 0l1.07 3.292a1 1 0 00.95.69h3.462c.969 0 1.371 1.24.588 1.81l-2.8 2.034a1 1 0 00-.364 1.118l1.07 3.292c.3.921-.755 1.688-1.54 1.118l-2.8-2.034a1 1 0 00-1.175 0l-2.8 2.034c-.784.57-1.838-.197-1.539-1.118l1.07-3.292a1 1 0 00-.364-1.118L2.98 8.72c-.783-.57-.38-1.81.588-1.81h3.461a1 1 0 00.951-.69l1.07-3.292z" />
+                      </svg>
+                    </div>
+                  </div>
+                  <div className="ml-5 w-0 flex-1">
+                    <dl>
+                      <dt className="text-sm font-medium text-gray-500 truncate">Reputation</dt>
+                      <dd className="text-lg font-medium text-gray-900">{dashboardStats.reputationScore}/5.0</dd>
+                    </dl>
+                  </div>
+                </div>
+              </div>
+            </div>
           </div>
 
-          <div className="text-center">
-            <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-md bg-green-100">
-              <svg
-                className="h-6 w-6 text-green-600"
-                fill="none"
-                viewBox="0 0 24 24"
-                strokeWidth="1.5"
-                stroke="currentColor"
-              >
-                <path
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  d="M6.75 3v2.25M17.25 3v2.25M3 18.75V7.5a2.25 2.25 0 012.25-2.25h13.5A2.25 2.25 0 0121 7.5v11.25m-18 0A2.25 2.25 0 005.25 21h13.5a2.25 2.25 0 002.25-2.25m-18 0v-7.5A2.25 2.25 0 015.25 9h13.5a2.25 2.25 0 012.25 2.25v7.5"
-                />
-              </svg>
+          {/* Content Grid */}
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
+            {/* Upcoming Meetings */}
+            <div className="bg-white shadow rounded-lg">
+              <div className="px-6 py-5 border-b border-gray-200">
+                <h3 className="text-lg leading-6 font-medium text-gray-900">Upcoming Meetings</h3>
+              </div>
+              <div className="p-6">
+                <div className="space-y-4">
+                  {upcomingMeetings.map((meeting) => (
+                    <div key={meeting.id} className="flex items-center justify-between p-4 bg-gray-50 rounded-lg">
+                      <div>
+                        <p className="text-sm font-medium text-gray-900">{meeting.mentorName}</p>
+                        <p className="text-sm text-gray-500">{meeting.topic}</p>
+                      </div>
+                      <div className="text-right">
+                        <p className="text-sm font-medium text-gray-900">{meeting.date}</p>
+                        <p className="text-sm text-gray-500">{meeting.time}</p>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+                <div className="mt-6">
+                  <Link href="/schedule" className="w-full flex justify-center items-center px-4 py-2 border border-transparent rounded-md shadow-sm text-sm font-medium text-blue-600 bg-blue-50 hover:bg-blue-100">
+                    View All Meetings
+                  </Link>
+                </div>
+              </div>
             </div>
-            <h3 className="mt-4 text-lg font-medium text-gray-900">
-              Easy Scheduling
-            </h3>
-            <p className="mt-2 text-sm text-gray-600">
-              Seamlessly book meetings with integrated calendar management and
-              automated reminders.
-            </p>
-          </div>
 
-          <div className="text-center">
-            <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-md bg-purple-100">
-              <svg
-                className="h-6 w-6 text-purple-600"
-                fill="none"
-                viewBox="0 0 24 24"
-                strokeWidth="1.5"
-                stroke="currentColor"
-              >
-                <path
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  d="M11.48 3.499a.562.562 0 011.04 0l2.125 5.111a.563.563 0 00.475.345l5.518.442c.499.04.701.663.321.988l-4.204 3.602a.563.563 0 00-.182.557l1.285 5.385a.562.562 0 01-.84.61l-4.725-2.885a.563.563 0 00-.586 0L6.982 20.54a.562.562 0 01-.84-.61l1.285-5.386a.562.562 0 00-.182-.557l-4.204-3.602a.563.563 0 01.321-.988l5.518-.442a.563.563 0 00.475-.345L11.48 3.5z"
-                />
-              </svg>
+            {/* Recent Matches */}
+            <div className="bg-white shadow rounded-lg">
+              <div className="px-6 py-5 border-b border-gray-200">
+                <h3 className="text-lg leading-6 font-medium text-gray-900">Recent Matches</h3>
+              </div>
+              <div className="p-6">
+                <div className="space-y-4">
+                  {recentMatches.map((match) => (
+                    <div key={match.id} className="flex items-center justify-between p-4 bg-gray-50 rounded-lg">
+                      <div className="flex items-center">
+                        <div className="h-10 w-10 rounded-full bg-blue-600 flex items-center justify-center">
+                          <span className="text-sm font-medium text-white">
+                            {match.name.split(' ').map(n => n[0]).join('')}
+                          </span>
+                        </div>
+                        <div className="ml-4">
+                          <p className="text-sm font-medium text-gray-900">{match.name}</p>
+                          <p className="text-sm text-gray-500">{match.role} at {match.company}</p>
+                        </div>
+                      </div>
+                      <div className="text-right">
+                        <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-green-100 text-green-800">
+                          {match.matchScore}% match
+                        </span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+                <div className="mt-6">
+                  <Link href="/matches" className="w-full flex justify-center items-center px-4 py-2 border border-transparent rounded-md shadow-sm text-sm font-medium text-blue-600 bg-blue-50 hover:bg-blue-100">
+                    Find More Matches
+                  </Link>
+                </div>
+              </div>
             </div>
-            <h3 className="mt-4 text-lg font-medium text-gray-900">
-              Quality Network
-            </h3>
-            <p className="mt-2 text-sm text-gray-600">
-              Connect with verified mentors and entrepreneurs in the Capital
-              Factory ecosystem.
-            </p>
           </div>
-        </div>
+        </main>
       </div>
     </div>
   )

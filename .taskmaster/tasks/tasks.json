@@ -1,0 +1,1007 @@
+{
+  "master": {
+    "tasks": [
+      {
+        "id": 1,
+        "title": "Supabase & Environment Configuration",
+        "description": "Wire up Supabase database and service keys to the existing Next.js/TypeScript codebase and prepare core utilities for database access in both mock and production modes.",
+        "details": "1. Install @supabase/supabase-js and supabase CLI.\n2. Add .env.local with SUPABASE_URL, SUPABASE_ANON_KEY, SUPABASE_SERVICE_ROLE_KEY, MOCK_MODE=true.\n3. Create /lib/supabase.ts:\n   ```ts\n   import { createClient } from '@supabase/supabase-js';\n   export const supabase = createClient(process.env.SUPABASE_URL!, process.env.MOCK_MODE==='true'? 'mock-key' : process.env.SUPABASE_ANON_KEY!);\n   ```\n4. Add Supabase CLI migration folder and initial migration.\n5. Document dev/prod set-up in README.",
+        "testStrategy": "• ENV validation unit test using jest to assert required vars present.\n• Run `supabase start` in CI and ping `supabase.rpc('health')` – expect 200.\n• Snapshot test generated client instance.",
+        "priority": "medium",
+        "dependencies": [],
+        "status": "pending",
+        "subtasks": [
+          {
+            "id": 1,
+            "title": "Install Supabase SDK & CLI",
+            "description": "Add the official Supabase JS client and Supabase CLI to the project so local commands and TypeScript code can compile and run.",
+            "dependencies": [],
+            "details": "1. Run `npm install @supabase/supabase-js` and `npm install -D supabase` (CLI package).\n2. Add NPM scripts:\n   \"scripts\": {\n     \"supabase\": \"supabase\",\n     \"supabase:start\": \"supabase start\",\n     \"supabase:stop\": \"supabase stop\",\n     \"supabase:db:reset\": \"supabase db reset\"\n   }\n3. Commit lock-file to ensure deterministic installs.",
+            "status": "done",
+            "testStrategy": "`npx supabase --version` returns a version string and `node -e \"require('@supabase/supabase-js')\"` exits 0."
+          },
+          {
+            "id": 2,
+            "title": "Create & Validate Environment Configuration",
+            "description": "Introduce .env files and a runtime validator to guarantee required Supabase variables exist for both mock and prod modes.",
+            "dependencies": [
+              "1.1"
+            ],
+            "details": "1. Add `.env.example` with placeholders: SUPABASE_URL=, SUPABASE_ANON_KEY=, SUPABASE_SERVICE_ROLE_KEY=, MOCK_MODE=true.\n2. Copy to `.env.local` for dev use.\n3. Install `npm i -D zod dotenv`.\n4. Create `/lib/env.ts`:\n   ```ts\n   import 'dotenv/config';\n   import { z } from 'zod';\n   const envSchema = z.object({\n     SUPABASE_URL: z.string().url(),\n     SUPABASE_ANON_KEY: z.string().nonempty(),\n     SUPABASE_SERVICE_ROLE_KEY: z.string().nonempty(),\n     MOCK_MODE: z.enum(['true','false']).default('false')\n   });\n   export const env = envSchema.parse(process.env);\n   ```\n5. Add `env.d.ts` so TS recognises these keys.",
+            "status": "done",
+            "testStrategy": "Jest unit test loads env.ts with process.env stubs and expects validation to succeed or throw when missing."
+          },
+          {
+            "id": 3,
+            "title": "Implement Supabase Client with Mock Support",
+            "description": "Expose a single typed Supabase client instance that switches keys when MOCK_MODE is enabled and is tree-shakeable in the browser.",
+            "dependencies": [
+              "1.2"
+            ],
+            "details": "1. Create `/lib/supabase.ts`:\n   ```ts\n   import { createClient, SupabaseClient } from '@supabase/supabase-js';\n   import { env } from './env';\n   const anonOrMockKey = env.MOCK_MODE === 'true' ? 'mock-key' : env.SUPABASE_ANON_KEY;\n   export const supabase: SupabaseClient = createClient(env.SUPABASE_URL, anonOrMockKey, {\n     auth: { persistSession: true },\n   });\n   ```\n2. Provide a helper `getServiceSupabase()` returning a SERVICE_ROLE keyed client for server-side code only.\n3. Add `/*#__PURE__*/` comments to encourage dead-code elimination when bundling.",
+            "status": "done",
+            "testStrategy": "Jest: set MOCK_MODE=true, import supabase.ts, assert `supabase.restUrl` matches env.SUPABASE_URL and key=`mock-key`; change to false and assert key changes."
+          },
+          {
+            "id": 4,
+            "title": "Initialize Supabase Project & Base Migration",
+            "description": "Spin up a local Supabase instance, link the repository, and scaffold the first migration so the database can be iterated with version control.",
+            "dependencies": [
+              "1.1",
+              "1.2"
+            ],
+            "details": "1. Run `npx supabase init` to create the `/supabase` directory.\n2. Configure `supabase/config.toml` to read env vars for URL/keys.\n3. Start local stack with `npm run supabase:start` (Docker infra)\n4. Generate initial migration: `npx supabase migration new init` and commit the empty baseline SQL.\n5. Add `npm run migrate` => `supabase db push`.\n6. Ensure `.dockerignore` and `.gitignore` updated (e.g., ignore volumes).",
+            "status": "done",
+            "testStrategy": "GitHub Action job:\n- `npm ci && npm run supabase:start &`\n- `sleep 15 && supabase status --json | jq .services.db.state` equals \"RUNNING\".\n- `npm run migrate` exits 0."
+          },
+          {
+            "id": 5,
+            "title": "Documentation & CI Integration",
+            "description": "Document setup steps and enforce environment & Supabase health checks in the existing CI pipeline.",
+            "dependencies": [
+              "1.3",
+              "1.4"
+            ],
+            "details": "1. Expand README:\n   • Local development: prerequisites (Docker), commands to start/stop Supabase.\n   • How to obtain prod keys and where to place them (.env.*).\n2. Add badge matrix (Node, Supabase) and link to Supabase docs.\n3. Update GitHub Action `ci.yml`:\n   - Cache NPM.\n   - Spin up Supabase service using `supabase start`.\n   - Run `npm test` which now executes env validation and client snapshot tests.\n4. Add warning in README about NEVER committing service role key.\n5. Open PR with CODEOWNERS requesting at least one reviewer for env changes.",
+            "status": "done",
+            "testStrategy": "CI run must:\n1. Pass Jest suite (env + client tests).\n2. Hit `http://localhost:54321/functions/v1/health` expecting 200.\n3. Fail if any env var missing by purposely unsetting one in a negative test stage."
+          }
+        ]
+      },
+      {
+        "id": 2,
+        "title": "Mock Data Infrastructure",
+        "description": "Generate realistic Austin-startup ecosystem mock data and stub external services so the entire product works offline.",
+        "details": "1. Install @faker-js/faker, made-up domain data sets.\n2. Script in /scripts/seedMock.ts to create 500 users (200 mentors, 280 mentees, 20 staff) with:\n   • roles, skills[], startupStage, timezone.\n3. Create interface IMockService with common CRUD, then concrete mocks:\n   • MockAirtableService\n   • MockLinkedInService\n   • MockPitchService\n   • MockCalendarService\n   • MockEmailService\n4. Register mocks in a simple service-locator that resolves to real integrations when MOCK_MODE=false.",
+        "testStrategy": "• Jest unit tests assert counts & required fields.\n• Run `node scripts/seedMock.ts && supabase db reset` in CI and check exit 0.\n• Fuzz test: generate 5,000 records – ensure no collisions on email.",
+        "priority": "medium",
+        "dependencies": [],
+        "status": "done",
+        "subtasks": [
+          {
+            "id": 1,
+            "title": "Install Faker & Create Domain Data Sets",
+            "description": "Add @faker-js/faker and seed-specific constants to produce Austin-startup–flavoured mock entities.",
+            "dependencies": [],
+            "details": "• yarn add -D @faker-js/faker\n• In /scripts/mock/constants.ts export static arrays:\n  ‑ ROLES = [\"mentor\",\"mentee\",\"staff\"],\n  ‑ SKILLS = [\"Go-to-Market\",\"Fundraising\",\"DevOps\", …],\n  ‑ STARTUP_STAGES = [\"idea\",\"MVP\",\"seed\",\"series-A\"],\n  ‑ TIMEZONES = [\"America/Chicago\",\"America/Denver\"],\n  ‑ MENTOR_TAGLINES, INDUSTRIES, etc.\n• Export helper fn randomFrom<T>(arr:T[]):T.\n• Ensure constants are tree-shakable (plain exports, no side effects).",
+            "status": "done",
+            "testStrategy": "Jest snapshot the constants file; assert every array length > 0 and no duplicate entries."
+          },
+          {
+            "id": 2,
+            "title": "Generate Seed Script /scripts/seedMock.ts",
+            "description": "Create a CLI script that seeds 500 users with realistic fields into the local DB (or JSON file when Supabase is not running).",
+            "dependencies": [
+              "2.1"
+            ],
+            "details": "• yarn add -D ts-node @types/node\n• Script flow:\n  1. import faker + constants.ts\n  2. createUser(type) factory returns IUser { id, fullName, email, role, skills[], startupStage, timezone }\n     ‑ Use faker.unique for email, take timezone from TIMEZONES.\n  3. Generate counts: 200 mentors, 280 mentees, 20 staff.\n  4. When SUPABASE_URL present → insert via supabase.from('profiles').upsert(data)\n     else write JSON to /mock/seed/users.json.\n  5. CLI: node -r ts-node/register scripts/seedMock.ts.\n• Add npm script \"seed:mock\".",
+            "status": "done",
+            "testStrategy": "Jest runInBand: execute script inside tmp dir, assert 500 user objects created, counts per role correct, all emails unique."
+          },
+          {
+            "id": 3,
+            "title": "Define IMockService Interface & BaseMockService",
+            "description": "Create a generic CRUD interface plus an in-memory base class used by all mock integrations.",
+            "dependencies": [
+              "2.1"
+            ],
+            "details": "• /mocks/types/IMockService.ts:\n  export interface IMockService<T>{ list():Promise<T[]>; get(id:string):Promise<T|null>; create(data:Partial<T>):Promise<T>; update(id:string,data:Partial<T>):Promise<T>; delete(id:string):Promise<void>; }\n• /mocks/BaseMockService.ts generic class implements IMockService using Map<string,T> as datastore + uuid.\n• Provide helper makeDelay(ms) to simulate network latency (100-300 ms).",
+            "status": "done",
+            "testStrategy": "Jest unit tests: create/update/delete cycles maintain Map size; latency mocked with jest.useFakeTimers()."
+          },
+          {
+            "id": 4,
+            "title": "Implement Concrete Mock Services",
+            "description": "Stub external integrations so product works offline: Airtable, LinkedIn, Pitch, Calendar, Email.",
+            "dependencies": [
+              "2.3",
+              "2.2"
+            ],
+            "details": "• Each file under /mocks/services/ e.g., MockAirtableService.ts extends BaseMockService<AirtableRecord>.\n• Behaviours:\n  ‑ MockAirtableService: returns table rows seeded from users.json.\n  ‑ MockLinkedInService: getProfile(url) synthesises work history via faker.company.\n  ‑ MockPitchService: returns signed S3 URL placeholder and thumbnail.\n  ‑ MockCalendarService: CRUD on events with overlap detection (reuse logic from availability system later).\n  ‑ MockEmailService: push emails into in-mem array + log to console.\n• Export singleton instances.",
+            "status": "done",
+            "testStrategy": "Jest: sendEmail stores message in outbox; calendar double-booking returns conflict error; all services respect artificial latency."
+          },
+          {
+            "id": 5,
+            "title": "Wire Service Locator & ENV Toggle",
+            "description": "Expose a resolver that hands back mock or real services based on process.env.MOCK_MODE.",
+            "dependencies": [
+              "2.2",
+              "2.4"
+            ],
+            "details": "• /lib/serviceLocator.ts\n  const registry = new Map<string,unknown>();\n  export function getService<T>(key:string):T { return registry.get(key) as T; }\n  export function initServices(){\n     if(process.env.MOCK_MODE==='true'){\n       registry.set('airtable', MockAirtableService);\n       registry.set('linkedin', MockLinkedInService);\n       …etc\n     } else {\n       registry.set('airtable', new AirtableService());\n       …\n     }\n  }\n• Call initServices() from _app.tsx.\n• Add types via declaration merging for intellisense (e.g., ServiceKeys).\n• Update README with MOCK_MODE instructions.",
+            "status": "done",
+            "testStrategy": "Integration Jest:\n  ‑ process.env.MOCK_MODE='true'; initServices(); expect(getService('email') instanceof MockEmailService).\n  ‑ Toggle false and mock real service constructor; ensure correct instance.\n  ‑ Run seed:mock then call MockAirtableService.list() → expect 500 records."
+          }
+        ]
+      },
+      {
+        "id": 3,
+        "title": "Database Schema, Migrations & RLS",
+        "description": "Implement Supabase PostgreSQL schema, seeds and fine-grained Row Level Security for role and reputation gating.",
+        "details": "1. Translate designed ERD into SQL inside /supabase/migrations/.\n2. Tables: users, profiles, meetings, availability, feedback, notifications, reputation_snapshots.\n3. Write RLS:\n   ```sql\n   create policy \"Mentor can read own availability\" on availability\n     for select using (auth.uid() = mentor_id);\n   ```\n4. Seed script pulls from mock data (task 2) via Supabase REST API.\n5. Add npm run migrate that wraps `supabase db push`.",
+        "testStrategy": "• Run migration in CI, expect exit 0.\n• psql test: attempt unauthorized select, expect ERROR: permission denied.\n• Seed verification query counts == expected rows.",
+        "priority": "medium",
+        "dependencies": [],
+        "status": "done",
+        "subtasks": [
+          {
+            "id": 1,
+            "title": "Create initial SQL migrations based on ERD",
+            "description": "Translate the finalized ERD into version-controlled SQL files under /supabase/migrations, creating tables, relationships, constraints and enums.",
+            "dependencies": [],
+            "details": "• Use `supabase migration new init_schema` to scaffold.\n• For each entity (users, profiles, meetings, availability, feedback, notifications, reputation_snapshots) write `CREATE TABLE` with primary keys, foreign keys, `created_at`/`updated_at` defaults (NOW()) and ON DELETE CASCADE where appropriate.\n• Add compound indexes that will be used by queries (e.g., (mentor_id, starts_at) on availability, (mentee_id, mentor_id) on meetings).\n• Introduce reputation_level enum (novice, builder, expert, guru) for snapshots.\n• Commit migration with timestamped folder name so Supabase CLI can pick it up.",
+            "status": "done",
+            "testStrategy": "Run `supabase db reset` locally; psql `\\d` confirms all 7 tables with FK constraints. `pnpm nx affected:test` executes jest test that introspects pg_catalog to assert tables & columns."
+          },
+          {
+            "id": 2,
+            "title": "Add migration runner script & Supabase CLI config",
+            "description": "Wire npm scripts and CI config so migrations can be executed consistently in all environments.",
+            "dependencies": [
+              "3.1"
+            ],
+            "details": "• Add `\"migrate\": \"supabase db push\"` to package.json scripts.\n• Create `.supabase/config.toml` specifying local dev db URL and testing db URL.\n• Update README with `pnpm migrate` instructions.\n• In GitHub Actions, before backend test step, run `pnpm migrate` against ephemeral Postgres service.\n• Ensure zero-downtime by wrapping push in transaction (`--use-migra`).",
+            "status": "done",
+            "testStrategy": "CI job asserts `pnpm migrate` exits 0 and `SELECT COUNT(*) FROM pg_migrations` > 0."
+          },
+          {
+            "id": 3,
+            "title": "Implement fine-grained Row Level Security policies",
+            "description": "Enable RLS on all user-facing tables and add role / reputation gating policies.",
+            "dependencies": [
+              "3.1"
+            ],
+            "details": "• Execute `ALTER TABLE … ENABLE ROW LEVEL SECURITY;` for each table.\n• Create policies, e.g.:\n  ```sql\n  create policy \"Mentor can read own availability\" on availability for select\n    using (auth.role() = 'authenticated' AND auth.uid() = mentor_id);\n  create policy \"Mentee can view mentor profiles by reputation\" on profiles for select using (\n      auth.jwt() ->> 'app_metadata' ->> 'role' = 'mentee' AND reputation >= 50);\n  ```\n• Include insert/update policies with checks on ownership and staff role (`auth.jwt() ->> 'app_metadata' ->> 'role' = 'staff'`).\n• Add public replication role for `notifications` via replication publication.\n• Store policies in a dedicated migration file `rls_policies.sql` following 2-digit ordering so it runs after 3.1.",
+            "status": "done",
+            "testStrategy": "jest pg-driver tests attempt unauthorized `SELECT`/`INSERT`; expect `ERROR: permission denied for relation …`. Authorized path returns rows."
+          },
+          {
+            "id": 4,
+            "title": "Build seed script that ingests mock data via Supabase REST",
+            "description": "Populate database with deterministic mock records produced by Task 2 using service-role key to bypass RLS where needed.",
+            "dependencies": [
+              "3.1",
+              "3.2"
+            ],
+            "details": "• Create `/scripts/seedSupabase.ts` using `@supabase/supabase-js` with `SUPABASE_SERVICE_ROLE_KEY`.\n• Fetch mock JSON from Task 2’s output directory or HTTP endpoint.\n• Insert in dependency order: users → profiles → availability → meetings → feedback → notifications → reputation_snapshots.\n• Use `upsert` with `onConflict` to make script idempotent.\n• Add npm script `\"seed:supabase\": \"ts-node scripts/seedSupabase.ts\"`.\n• Document run order: `pnpm migrate && pnpm seed:supabase`.",
+            "status": "done",
+            "testStrategy": "Local run logs inserted row counts; jest e2e test hits `/rest/v1/profiles` and expects 500 records. CI asserts counts match mock source."
+          },
+          {
+            "id": 5,
+            "title": "Integrate RLS & migration tests into CI pipeline",
+            "description": "Ensure schema, migrations, seeds and security rules are automatically verified on every pull request.",
+            "dependencies": [
+              "3.2",
+              "3.3",
+              "3.4"
+            ],
+            "details": "• Extend GitHub Actions workflow:\n  1. Spin up Supabase DB service (docker-compose) with anon + service keys.\n  2. `pnpm migrate`.\n  3. `pnpm seed:supabase`.\n  4. Run jest suite including RLS negative/positive cases.\n• Add badge to README indicating migration health status.\n• Fail build if any unauthorized access succeeds or row counts differ.\n• Cache Supabase CLI to speed up pipeline.",
+            "status": "done",
+            "testStrategy": "PR triggers workflow; green build confirms end-to-end integrity. Deliberately pushing commit that violates test (e.g., missing RLS) turns build red, validating guardrails."
+          }
+        ]
+      },
+      {
+        "id": 4,
+        "title": "Authentication & RBAC",
+        "description": "Integrate Supabase Auth with JWT sessions, Airtable e-mail verification, and middleware enforcing role-based paths.",
+        "details": "1. Enable email+password provider in Supabase; turn on JWT expiry 24h.\n2. On signup, call Airtable mock/real endpoint to verify record before `supabase.auth.signUp`.\n3. Next.js middleware.ts:\n   ```ts\n   import { createMiddlewareSupabaseClient } from '@supabase/auth-helpers-nextjs';\n   export async function middleware(req){ /* redirect if !session */ }\n   ```\n4. Add role claim inside `supabase.auth.admin.updateUser` after signup.\n5. Session refresh handler on /api/auth/refresh.",
+        "testStrategy": "• Cypress E2E: signup, email confirmation stubbed, login.\n• Jest: decode JWT and assert `role` claim.\n• Negative test: unverified email returns 401.",
+        "priority": "medium",
+        "dependencies": [],
+        "status": "pending",
+        "subtasks": [
+          {
+            "id": 1,
+            "title": "Configure Supabase Auth & JWT Settings",
+            "description": "Enable email-password authentication and set JWT expiry to 24 h in the Supabase project. Check keys are exposed to the Next.js runtime and shared helper. Commit infra changes.",
+            "dependencies": [],
+            "details": "1. In Supabase dashboard → Auth → Settings: enable \"Email\" provider, set \"JWT expiration\" to 86400 seconds.\n2. Add SUPABASE_JWT_SECRET to the project’s 1Password vault and .env.example.\n3. Update `/lib/supabase.ts` to read service-role key from `process.env.SUPABASE_SERVICE_ROLE_KEY` for privileged calls.\n4. Run `supabase secrets set JWT_SECRET=...` for local emulation.\n5. Document the above steps in `docs/auth.md` so new developers can reproduce.\n6. Commit migration of any auth config in `supabase/config.toml` if the CLI picks it up.",
+            "status": "done",
+            "testStrategy": "• Jest config test asserts `process.env.SUPABASE_JWT_SECRET` present.\n• CLI smoke test: `supabase gen tokens --aud authenticated` returns token with exp≈now+86400."
+          },
+          {
+            "id": 2,
+            "title": "Create Secure Signup API With Airtable Email Verification",
+            "description": "Implement `/api/auth/signup` route that validates the user’s email against an Airtable mentors/mentees table (real or mock) before calling `supabase.auth.signUp`.",
+            "dependencies": [
+              "4.1"
+            ],
+            "details": "1. Add `AIRTABLE_BASE_ID`, `AIRTABLE_API_KEY`, `AIRTABLE_TABLE` env vars.\n2. Create utility `/lib/airtableClient.ts` using `@airtable/blocks` or simple fetch.\n3. In `pages/api/auth/signup.ts`:\n   a. Receive `{ email, password }` (plus optional profile fields).\n   b. Query Airtable: `SELECT email WHERE email = $1 AND verified = TRUE`.\n   c. If 404 → `res.status(401).json({ error: 'UNVERIFIED_EMAIL' })`.\n   d. Else call `supabase.auth.signUp({ email, password, emailRedirectTo: NEXT_PUBLIC_BASE_URL+'/auth/callback' })`.\n   e. Return session/user if present.\n4. Rate-limit endpoint with `next-rate-limit` (5/min per IP).",
+            "status": "done",
+            "testStrategy": "• Jest unit test mocks Airtable and Supabase clients.\n• Cypress E2E: fill signup form → expect success toast and redirect to `/verify-email`.\n• Negative test: unverified email should surface 401."
+          },
+          {
+            "id": 3,
+            "title": "Assign Custom Role Claim After Successful Signup",
+            "description": "Upon successful signup, elevate user metadata with a `role` claim (mentor | mentee | admin) sourced from Airtable and persist via service-role key.",
+            "dependencies": [
+              "4.2"
+            ],
+            "details": "1. Extend `signup.ts` flow: after `supabase.auth.signUp`, fetch role from Airtable record.\n2. Instantiate admin client: `createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, { auth: { persistSession:false }})`.\n3. Call `supabase.auth.admin.updateUserById(uid, { user_metadata: { role } })`.\n4. Enable \"JWT Claims\" in Supabase Auth → Additional Settings: map `user_metadata.role` to `jwt.claims.role`.\n5. For local dev with CLI, add to `supabase/config.toml`: `JWT_CLAIMS_NAMESPACE = \"https://cf.example.com\"` if required.\n6. Return enriched user back to frontend.",
+            "status": "done",
+            "testStrategy": "• Jest: decode returned JWT with `jwt-decode`, expect `role` === mentor|mentee.\n• Schema test: attempt to update user without service-role key → expect 401."
+          },
+          {
+            "id": 4,
+            "title": "Implement Next.js Middleware for Session & RBAC Path Enforcement",
+            "description": "Create `middleware.ts` to gate routes based on authentication presence and role-based prefixes ( /mentor/* , /mentee/* , /admin/* ).",
+            "dependencies": [
+              "4.1",
+              "4.3"
+            ],
+            "details": "1. `middleware.ts` at repo root:\n   ```ts\n   import { NextResponse } from 'next/server';\n   import { createMiddlewareSupabaseClient } from '@supabase/auth-helpers-nextjs';\n\n   export async function middleware(req: NextRequest) {\n     const res = NextResponse.next();\n     const supabase = createMiddlewareSupabaseClient({ req, res });\n     const { data: { session } } = await supabase.auth.getSession();\n\n     const url = req.nextUrl.clone();\n     const pathRole = url.pathname.split('/')[1]; // '', mentor, mentee, admin\n\n     if (!session) {\n       url.pathname = '/login';\n       return NextResponse.redirect(url);\n     }\n\n     const userRole = session.user.user_metadata.role;\n     if (['mentor','mentee','admin'].includes(pathRole) && pathRole !== userRole && userRole!=='admin') {\n       url.pathname = '/403';\n       return NextResponse.rewrite(url);\n     }\n     return res;\n   }\n   export const config = { matcher: ['/(mentor|mentee|admin)(.*)'] };\n   ```\n2. Create `/pages/403.tsx` simple error page.\n3. Update docs on protected route conventions.",
+            "status": "done",
+            "testStrategy": "• Cypress: login as mentee, navigate to /mentor/dashboard → expect redirect 403.\n• Unit test with `node-mocks-http` to simulate requests and assert responses."
+          },
+          {
+            "id": 5,
+            "title": "Session Refresh Endpoint & Token Utilities",
+            "description": "Expose `/api/auth/refresh` to refresh Supabase session on the client, add helper to decode/verify JWT and wire auto-refresh in SWR hooks.",
+            "dependencies": [
+              "4.1",
+              "4.3"
+            ],
+            "details": "1. Add `/pages/api/auth/refresh.ts`:\n   ```ts\n   import { supabase } from '@/lib/supabase';\n   export default async function handler(req, res){\n     const { refresh_token } = JSON.parse(req.body);\n     const { data, error } = await supabase.auth.refreshSession({ refresh_token });\n     if(error) return res.status(401).json({ error: error.message });\n     return res.status(200).json(data);\n   }\n   ```\n2. Create `/lib/jwt.ts` with `export const decodeJwt = (token:string)=>jwtDecode(token)`.\n3. In `_app.tsx`, configure `supabase.auth.onAuthStateChange` to call refresh endpoint when `expires_at < Date.now()/1000 + 60`.\n4. Ensure session refresh updates local storage and SWR cache.\n5. Update README with refresh logic explanation.",
+            "status": "done",
+            "testStrategy": "• Jest: mock expired access token, invoke refresh endpoint, expect new token exp > old.\n• Cypress: fast-forward clock 25h after login → app should still render protected page.\n• JWT utility unit tests decode sample token and assert `role` claim available."
+          }
+        ]
+      },
+      {
+        "id": 5,
+        "title": "User Profile Management APIs",
+        "description": "Create REST/GraphQL endpoints for profile CRUD, enrichment pipeline and Elasticsearch-powered search.",
+        "details": "1. API Routes /api/profile [GET,POST,PATCH,DELETE].\n2. ProfileEnricher service pulls from MockLinkedIn & MockPitch and writes to profile_enrichment table.\n3. Elasticsearch: deploy Elastic Cloud free tier, index `profiles` with skills, bio, tags.\n4. Profile completion score calculated via weighted field presence.\n5. Type-safe hooks via react-query.",
+        "testStrategy": "• Supertest integration tests for each HTTP verb.\n• Simulate enrichment job – expect index updated.\n• Search test: query by skill returns ≥1 result.",
+        "priority": "medium",
+        "dependencies": [],
+        "status": "done",
+        "subtasks": [
+          {
+            "id": 1,
+            "title": "Build Profile Service Layer & Completion Score Logic",
+            "description": "Create type-safe service functions that wrap Supabase profile table access and centralize profile business rules, including weighted completion-score calculation.",
+            "dependencies": [],
+            "details": "• Create /lib/profileService.ts exporting async functions: listProfiles, getProfile(id), createProfile(data), updateProfile(id,data), deleteProfile(id).\n• Define ProfileInput and Profile DTOs with zod; reuse generated DB types where possible.\n• Add computeCompletionScore(profile):number using weights {avatar:10,bio:20,skills:30,availability:10,tags:20,socialLinks:10}; persist score in profiles.completion_score (add column via Supabase migration if not yet present).\n• Ensure every create/update passes through score computation before commit.\n• Integrate Supabase row-level security: only owner or admin may mutate; mentors/mentees may read public fields.\n• Provide typings so downstream routes and hooks infer return types automatically.",
+            "status": "done",
+            "testStrategy": "Jest unit tests: (1) computeCompletionScore returns expected values for fixture profiles, (2) all service functions hit Supabase and resolve happy/negative paths with mocked responses."
+          },
+          {
+            "id": 2,
+            "title": "Expose REST & GraphQL CRUD Endpoints for Profiles",
+            "description": "Add API routes and GraphQL schema/resolvers that surface profile CRUD operations using the service layer, secured by Supabase Auth middleware.",
+            "dependencies": [
+              "5.1"
+            ],
+            "details": "• REST: under /pages/api/profile/index.ts implement GET(list)/POST(create); under /pages/api/profile/[id].ts implement GET(single), PATCH(update), DELETE(remove).\n• Parse/validate body with zod, call profileService methods, and return JSON with proper HTTP codes.\n• GraphQL: install @graphql-yoga/node; create /pages/api/graphql.ts. Define typeDefs for Profile, Query {profiles, profile(id)} and Mutation {createProfile, updateProfile, deleteProfile}.\n• Reuse profileService inside resolvers; map Supabase auth UID to owner checks.\n• Add rate-limiting middleware to prevent abuse.\n• Document endpoint examples in README.",
+            "status": "done",
+            "testStrategy": "Supertest + jest integration: assert status codes and body shape for each verb; ApolloServer testing utilities for GraphQL path coverage."
+          },
+          {
+            "id": 3,
+            "title": "Implement Profile Enrichment Background Job",
+            "description": "Create a scheduled worker that fetches extra data from MockLinkedIn & MockPitch, stores it in profile_enrichment, and refreshes profiles & search index.",
+            "dependencies": [
+              "5.1"
+            ],
+            "details": "• Add /jobs/profileEnricher.ts; schedule with `npm run enrich` and optionally GitHub Actions cron.\n• Query Supabase for profiles missing enrichment or updated_at > 24h.\n• For each, call MockLinkedInService.getProfile(uid) & MockPitchService.getPitch(uid); merge results.\n• Upsert into profile_enrichment table and update profiles (e.g., skills, tags) via profileService.update, triggering new completion score.\n• Emit \"PROFILE_UPDATED\" event on a lightweight Node EventEmitter so search indexer (subtask 4) can subscribe without tight coupling.",
+            "status": "done",
+            "testStrategy": "Jest: mock external services, run job against in-memory Supabase stubs, assert rows written and profileService.update invoked; ensure event emitted once per updated profile."
+          },
+          {
+            "id": 4,
+            "title": "Set Up Elasticsearch Index & Search Endpoint",
+            "description": "Provision Elastic Cloud, create mappings, build indexing utilities, and expose /api/profile/search endpoint leveraging enriched profile data.",
+            "dependencies": [
+              "5.1",
+              "5.3"
+            ],
+            "details": "• Deploy Elastic Cloud free tier; store endpoint/creds in .env (ELASTIC_URL, ELASTIC_API_KEY).\n• Add /lib/searchIndexer.ts with functions initClient(), indexProfile(profile), deleteProfile(id), searchProfiles(query).\n• Define index `profiles` with mappings: id (keyword), name(text), bio(text), skills(text), tags(text), completion_score(float).\n• Write scripts/initialIndexSync.ts to pull all current profiles and bulk index.\n• Subscribe to EventEmitter from 5.3 and on profile create/update/delete call respective indexer functions.\n• Implement /pages/api/profile/search.ts accepting q and optional skill/tag filters, returning hits sorted by completion_score desc.",
+            "status": "done",
+            "testStrategy": "Integration tests with @elastic/elasticsearch-mock: (1) after sync count hits == profile count; (2) search by existing skill returns ≥1 hit; (3) delete reindex removes doc."
+          },
+          {
+            "id": 5,
+            "title": "Generate Type-Safe React Query Hooks for Profile Operations",
+            "description": "Create reusable, fully-typed hooks wrapping REST/GraphQL endpoints to be consumed by existing UI components.",
+            "dependencies": [
+              "5.2",
+              "5.4"
+            ],
+            "details": "• Install @tanstack/react-query and react-query devtools.\n• Use openapi-typescript for REST schemas or GraphQL Code Generator for GraphQL to auto-produce TS types.\n• Implement hooks: useProfiles(), useProfile(id), useCreateProfile(), useUpdateProfile(), useDeleteProfile(), useSearchProfiles(q).\n• Configure react-query QueryClient provider in _app.tsx.\n• Add optimistic update in useUpdateProfile and cache invalidation across hooks.\n• Export hooks from /hooks/profile.ts for UI consumption (Header, Sidebar, ProfileCard, MatchCard).",
+            "status": "done",
+            "testStrategy": "MSW-driven React Testing Library tests: mock API responses, mount components using hooks, assert data rendered, loading states, optimistic updates, and error handling."
+          }
+        ]
+      },
+      {
+        "id": 6,
+        "title": "AI Matching Engine",
+        "description": "Develop OpenAI-embedding driven algorithm scoring mentor-mentee compatibility and serving ranked results with rationale.",
+        "details": "1. Install openai npm pkg and set OPENAI_API_KEY env.\n2. For each profile, generate embedding vector and store in `profile_embeddings`.\n3. Matching pipeline:\n   ```ts\n   score = w1*cosSim + w2*skillOverlap + w3*goalCompat + w4*tzOverlap + w5*commStyle;\n   ```\n4. Return explanation object detailing factor contributions.\n5. Endpoint: GET /api/recommendations?userId=.\n6. Cache top N results in Redis (upstash).",
+        "testStrategy": "• Unit test similarity scores with controlled vectors.\n• Latency benchmark < 400ms per request on mock data.\n• Contract test: explanation keys present.",
+        "priority": "medium",
+        "dependencies": [],
+        "status": "done",
+        "subtasks": [
+          {
+            "id": 1,
+            "title": "Embedding Infrastructure Setup & Backfill",
+            "description": "Install OpenAI SDK, create persistence layer and generate embeddings for every mentor/mentee profile.",
+            "dependencies": [],
+            "details": "• Add `openai` npm package and update `env.example` with `OPENAI_API_KEY`.\n• Create table `public.profile_embeddings (user_id uuid primary key, embedding vector(1536))` via Supabase migration.\n• Write `scripts/generateEmbeddings.ts` that:\n  1. Streams all profile records in batches of 100.\n  2. Calls `openai.embeddings.create({model:'text-embedding-ada-002', input: profileConcatString})`.\n  3. Inserts or upserts into `profile_embeddings`.\n• Add DB trigger on `profiles` (INSERT/UPDATE OF bio, skills, goals) that enqueues a `supabase.functions` job to refresh the user’s embedding.\n• Provide `npm run backfill:embeddings` to execute the script locally/CI.",
+            "status": "done",
+            "testStrategy": "• Seed three fake profiles, run backfill and assert 3 rows in `profile_embeddings`.\n• Validate vector length = 1536.\n• Mock OpenAI in unit tests to avoid network calls."
+          },
+          {
+            "id": 2,
+            "title": "Compatibility Factor Calculators",
+            "description": "Implement pure functions that calculate each individual matching dimension required by the overall score.",
+            "dependencies": [
+              "6.1"
+            ],
+            "details": "Exported utilities in `services/matching/factors.ts`:\n1. `cosineSimilarity(vecA:number[], vecB:number[]):number` – uses dot-product/|A||B|.\n2. `skillOverlap(aSkills:string[], bSkills:string[]):number` – Jaccard index.\n3. `goalCompatibility(aGoals:string, bGoals:string):number` – embed goal strings via cached OpenAI call, then cosine similarity.\n4. `timezoneOverlap(aTZ:string, bTZ:string):number` – `1 - (|offsetDiff| / 12)` clamped 0..1.\n5. `communicationStyleMatch(aStyle:string, bStyle:string):number` – simple enum map returning 1 if equal else 0.5 (similar) else 0.\nExpose each function + TS types so they are independently testable.",
+            "status": "done",
+            "testStrategy": "Jest unit tests: feed synthetic inputs and assert expected numeric outputs (e.g., identical skill arrays returns 1.0)."
+          },
+          {
+            "id": 3,
+            "title": "Weighted Scoring & Explanation Service",
+            "description": "Combine factor scores into a final compatibility score and produce a human-readable rationale object.",
+            "dependencies": [
+              "6.2"
+            ],
+            "details": "Create `services/matching/engine.ts` with:\n• Configurable weights `{w1,w2,w3,w4,w5}` read from `process.env` (default to product spec values).\n• `async function rankMatches(targetUserId:string, topN:number=20):Promise<Match[]>` that:\n  1. Fetches target profile & embedding.\n  2. Streams potential counterpart profiles (role opposite) and pre-loaded embeddings.\n  3. Calculates each factor using functions from 6.2.\n  4. Computes `score = Σ(wi*factor_i)`.\n  5. Builds `explanation = {cosSim, skillOverlap, goalCompat, tzOverlap, commStyle, weights}`.\n  6. Returns sorted array of `{user, score, explanation}` limited to `topN`.\nOptimisations: vector calculations batched with `@tensorflow/tfjs-node` when >500 candidates.",
+            "status": "done",
+            "testStrategy": "• Feed 5 mock profiles, assert result array sorted descending.\n• Contract test: each element contains `score` and all 5 explanation keys."
+          },
+          {
+            "id": 4,
+            "title": "Recommendations API Endpoint with Redis Caching",
+            "description": "Expose the matching engine through a REST endpoint and add Upstash Redis caching for performance.",
+            "dependencies": [
+              "6.3"
+            ],
+            "details": "• Create Next.js API route `pages/api/recommendations.ts`.\n• Auth middleware: verify JWT and derive `req.user.id` (works once Task 4 auth ready).\n• Query param `userId` optional; default to auth user.\n• Redis key pattern: `recommendations:{userId}:{hash(weights)}`; TTL 30 min.\n• Handler flow:\n  1. Attempt `GET` from Redis → if hit, return cached JSON.\n  2. Else call `rankMatches` from 6.3, `JSON.stringify`, `SETEX` in Redis.\n• Paginate via `?limit=&cursor=` (use score offset).\n• Error handling: 400 for bad params, 500 for engine errors.",
+            "status": "done",
+            "testStrategy": "Supertest integration:\n• Cache miss → 200, body length == default topN.\n• Second call → redis hit path executed (mock redis) and latency <50 ms.\n• Unauthorized request → 401."
+          },
+          {
+            "id": 5,
+            "title": "End-to-End Validation & Performance Benchmarking",
+            "description": "Automate testing, benchmarking and profiling of the full matching flow under realistic load.",
+            "dependencies": [
+              "6.4"
+            ],
+            "details": "• Write Jest e2e suite in `__tests__/matching.e2e.ts` that spins up local Supabase + redis-mock.\n• Seed 1k mock mentors & 1k mentees (Task 2) and run parallel 100× `/api/recommendations` requests.\n• Use `autocannon` script to measure P95 latency; fail test if >400 ms.\n• Snapshot test: first response JSON structure.\n• Add GitHub Action job `ci-matching` to execute unit (6.2), service (6.3) and e2e (this task) tests.\n• Capture coverage >90 % for factor calculators.\n• Provide doc in `docs/matching_engine.md` with tuning guidelines.",
+            "status": "done",
+            "testStrategy": "CI will fail if any unit, integration, or performance assertion fails; manual review of `autocannon` report ensures engine meets SLO."
+          }
+        ]
+      },
+      {
+        "id": 7,
+        "title": "Scheduling & Availability System",
+        "description": "Implement recurring slot management, booking with conflict detection, timezone handling and calendar UI endpoints.",
+        "details": "1. Table `availability` with RRULE text for recurrence.\n2. POST /api/availability creates/updates slots; validate using `rrule` npm pkg.\n3. Booking endpoint checks `EXISTS (select 1 from meetings where overlap)`.\n4. Timezone: use luxon; store all timestamps UTC.\n5. ICS generator for calendar invites.\n6. Send confirmation via MockEmailService.",
+        "testStrategy": "• Jest: conflicting booking returns 409.\n• Property test across 20 timezones to validate UTC normalization.\n• Cypress: create slot → book → calendar invite link appears.",
+        "priority": "medium",
+        "dependencies": [],
+        "status": "done",
+        "subtasks": [
+          {
+            "id": 1,
+            "title": "Availability CRUD API with RRULE Validation",
+            "description": "Create REST endpoints to create, update, read, and delete recurring availability slots stored in the `availability` table with RRULE strings.",
+            "dependencies": [],
+            "details": "• Define Prisma (or SQL) model `availability(id, mentor_id, rrule_text, timezone, created_at, updated_at)`.\n• POST /api/availability → parse and validate `rrule_text` with `rrule` npm package; reject invalid rules with 400.\n• Store `timezone` (IANA) but convert and persist no timestamps – RRULE is kept as text.\n• GET /api/availability?mentorId=:id returns list; DELETE /api/availability/:id.\n• All handlers must run in Next.js API routes with Supabase client for auth (mentor role guard).",
+            "status": "done",
+            "testStrategy": "Jest unit tests: (1) invalid RRULE returns 400, (2) valid RRULE stored, (3) unauthorized user gets 401."
+          },
+          {
+            "id": 2,
+            "title": "Slot Expansion & Timezone Normalization Service",
+            "description": "Generate concrete UTC slot instances for a given date range using stored RRULE and mentor timezone.",
+            "dependencies": [
+              "7.1"
+            ],
+            "details": "• Implement `/api/availability/expanded?mentorId&start&end`.\n• Use `luxon` to create DateTime in mentor’s timezone, run RRULE between `start` and `end`, then convert each occurrence to UTC ISO strings.\n• Cache results in Redis (key: mentorId:start:end) for 15 min to avoid repeat computation.",
+            "status": "done",
+            "testStrategy": "Property-based Jest test across 20 random IANA zones: every returned slot is within requested range and is UTC."
+          },
+          {
+            "id": 3,
+            "title": "Booking Endpoint with Conflict Detection",
+            "description": "Create `/api/bookings` POST route that reserves a slot, ensuring no overlapping meetings exist for mentor or mentee.",
+            "dependencies": [
+              "7.2"
+            ],
+            "details": "• Body: {mentorId, menteeId, start, end, subject} where times are UTC ISO.\n• SQL: `INSERT … WHERE NOT EXISTS (SELECT 1 FROM meetings WHERE (start, end) OVERLAPS ($1,$2) AND (mentor_id=$3 OR mentee_id=$4))`.\n• On conflict, return 409.\n• Successful insert returns meeting id and confirmation payload.",
+            "status": "done",
+            "testStrategy": "Integration test with Supertest: (1) first booking succeeds 201, (2) second overlapping booking returns 409."
+          },
+          {
+            "id": 4,
+            "title": "ICS Generation & Confirmation Email Dispatch",
+            "description": "Generate calendar invite (.ics) for each confirmed booking and send via MockEmailService.",
+            "dependencies": [
+              "7.3"
+            ],
+            "details": "• Create utility `createIcs(meeting)` using `ics` npm pkg; include organizer (mentor) and attendee (mentee) emails, UTC times.\n• Store file in memory buffer; attach to email.\n• Extend booking service: after commit, call `MockEmailService.send({to:[mentor.email, mentee.email], subject, htmlBody, attachments:[{filename:\"meeting.ics\", content}]})`.\n• Log email in `email_logs` table for audit.",
+            "status": "done",
+            "testStrategy": "Jest: mock `MockEmailService` to assert `send` called with attachment; parse generated ICS to confirm DTSTART & DTEND match booking."
+          },
+          {
+            "id": 5,
+            "title": "Calendar & Booking UI Data Endpoints",
+            "description": "Expose combined availability and confirmed meetings for client calendar views.",
+            "dependencies": [
+              "7.3",
+              "7.4"
+            ],
+            "details": "• GET /api/calendar?userId&rangeStart&rangeEnd returns {availableSlots:[…], meetings:[…]} using services from 7.2 & 7.3.\n• Shape response for existing React Calendar component: {id, start, end, type:\"available\"|\"meeting\", relatedId}.\n• Add SSE (Server-Sent Events) endpoint /api/calendar/stream to push real-time booking updates leveraging Supabase Realtime channel `meetings`.\n• Front-end can subscribe to keep calendar live.",
+            "status": "done",
+            "testStrategy": "Cypress: (1) Mentor loads calendar, sees expanded slots; (2) Mentee books, mentor’s calendar auto-updates via SSE within 1 s."
+          }
+        ]
+      },
+      {
+        "id": 8,
+        "title": "Reputation Engine",
+        "description": "Calculate mentor reputation from attendance, response time and implicit feedback; expose via API and enforce premium access.",
+        "details": "1. Cron job (supabase scheduled functions) runs nightly:\n   • attendanceScore, responseScore, feedbackScore ⇒ reputation.\n2. Write to `reputation_snapshots` and update user.reputation.\n3. RLS check in policy: `reputation > 80` for premium route.\n4. Trend chart data API /api/reputation/history.",
+        "testStrategy": "• Seed meetings with various states, run job, assert computed values.\n• Attempt API call with low reputation user – expect 403.\n• Snapshot test for trend JSON shape.",
+        "priority": "medium",
+        "dependencies": [],
+        "status": "done",
+        "subtasks": [
+          {
+            "id": 1,
+            "title": "Create aggregated reputation input views and supporting indexes",
+            "description": "Prepare performant SQL structures that expose the three raw inputs—attendance, response-time, implicit feedback—in a mentor-centric format ready for nightly computation.",
+            "dependencies": [],
+            "details": "• Write SQL views:\n  1. mentor_attendance_stats (mentor_id, meetings_total, meetings_attended, attendance_score)\n  2. mentor_response_stats (mentor_id, avg_first_response_minutes, response_score)\n  3. mentor_feedback_stats  (mentor_id, feedback_count, avg_rating, feedback_score)\n• Normalise each *_score into a 0-100 scale directly in the view logic to avoid late re-computations.\n• Create a reputation_weights table (weight_name TEXT PRIMARY KEY, weight NUMERIC) seeded with defaults: attendance=0.4, response=0.3, feedback=0.3.\n• Add B-tree indexes on mentor_id for each view’s underlying materialised query to keep the nightly job < 200 ms.\n• Grant SELECT on these views to the \"reputation_fn\" role that the Edge Function will use.\n• Add migration scripts to /supabase/migrations and run locally with `npm run migrate`.",
+            "status": "done",
+            "testStrategy": "psql smoke queries returning expected row counts; EXPLAIN ANALYZE shows index use (Seq Scan avoided)."
+          },
+          {
+            "id": 2,
+            "title": "Develop Edge Function `calculate_reputation` and schedule nightly cron",
+            "description": "Create a Supabase TypeScript Edge Function that pulls the aggregated scores, calculates the weighted reputation, and is invoked nightly by Supabase scheduled functions.",
+            "dependencies": [
+              "8.1"
+            ],
+            "details": "• Inside /supabase/functions, scaffold `calculate_reputation` with `supabase functions new`.\n• Load weights from reputation_weights table at runtime (fallback to env vars for hot-patching).\n• Query the three views with a single JOIN, iterate over mentors, calculate:\n  reputation = (attendance_score*w_att) + (response_score*w_resp) + (feedback_score*w_feed)\n• Clamp reputation between 0-100.\n• Use Supabase Function Scheduler UI/CLI to set cron: `0 3 * * *` (03:00 UTC nightly).\n• Log structured JSON (mentor_id, individual scores, final reputation) to aid debugging.",
+            "status": "done",
+            "testStrategy": "Jest unit tests for the weighting algorithm with mock inputs; local `supabase functions serve` run against seeded DB verifying log output."
+          },
+          {
+            "id": 3,
+            "title": "Persist snapshot and update user reputation atomically",
+            "description": "Extend the Edge Function so each mentor’s nightly calculation is wrapped in a single Postgres transaction that inserts a snapshot row and updates users.reputation.",
+            "dependencies": [
+              "8.2"
+            ],
+            "details": "• In the same function, open `supabase.rpc('begin')` style transaction.\n• For each mentor:\n  INSERT INTO reputation_snapshots (mentor_id, attendance_score, response_score, feedback_score, reputation, calculated_at)\n  VALUES (...) ON CONFLICT DO NOTHING;   -- Idempotency safeguard\n  UPDATE users SET reputation = reputation_new, reputation_updated_at = NOW()\n  WHERE id = mentor_id;\n• Commit once per batch to minimise connection churn.\n• Add retry with exponential back-off for transient failures; emit alert to Slack webhook if retries exhausted.\n• Create index on reputation_snapshots(mentor_id, calculated_at DESC) to speed history lookups.",
+            "status": "done",
+            "testStrategy": "Run function twice consecutively on same data; assert snapshot row count does not duplicate and users.reputation stays constant. Verify that a deliberate failure rolls back both insert and update."
+          },
+          {
+            "id": 4,
+            "title": "Add RLS policies enforcing premium access threshold",
+            "description": "Write and deploy Row Level Security policies that restrict access to premium tables/routes to mentors whose current reputation exceeds 80.",
+            "dependencies": [
+              "8.3"
+            ],
+            "details": "• Identify premium resources (e.g., table `premium_features`, RPC `book_premium_slot`).\n• For each, enable RLS and create policy:\n  CREATE POLICY premium_gate ON <resource>\n  FOR ALL USING ( auth.role() = 'service_role' OR ( auth.uid() = user_id AND users.reputation > 80 ) );\n• Regenerate Supabase types to keep type-gen in sync (`npm run gen:types`).\n• Document required JWT claim `sub` mapping to users.id for front-end calls.",
+            "status": "done",
+            "testStrategy": "PostgREST CURL as low-rep user => 403; repeat as high-rep user => 200. Add CI step in /tests/rls/premiumAccess.test.ts."
+          },
+          {
+            "id": 5,
+            "title": "Implement `/api/reputation/history` endpoint for trend charts",
+            "description": "Expose a Next.js API route that returns a user’s time-series reputation data for front-end charting, respecting RLS policies.",
+            "dependencies": [
+              "8.3"
+            ],
+            "details": "• Create pages/api/reputation/history.ts.\n• Use `createServerSupabaseClient` to obtain session; error 401 if no user.\n• Query:\n  SELECT calculated_at, reputation FROM reputation_snapshots WHERE mentor_id = current_user_id ORDER BY calculated_at ASC LIMIT 365;\n• Shape response: { points: [{ date: ISO8601, value: number }, ...] }.\n• Set `Cache-Control: private, max-age=300` to avoid leaking across users.\n• Add SWR hook `useReputationHistory` for UI consumption; not part of this task but keeps parity.",
+            "status": "done",
+            "testStrategy": "Supertest integration: authenticated request returns 200 + array length > 0; unauthenticated returns 401. Snapshot test ensures keys `date` and `value` present."
+          }
+        ]
+      },
+      {
+        "id": 9,
+        "title": "Booking Lifecycle & Meeting Workflows",
+        "description": "Complete flow from request to post-meeting feedback including reschedule, cancel and context sharing.",
+        "details": "1. Tables: meetings, meeting_context.\n2. PATCH /api/meetings/{id}?action=reschedule/cancel.\n3. Context document upload to Supabase Storage.\n4. After meeting end_time +15m trigger edge function to auto-collect passive feedback (parse chat duration etc.).",
+        "testStrategy": "• Integration test happy path: request→confirm→complete.\n• Reschedule within 24h returns 200 else 400.\n• File upload test to storage returns signed URL.",
+        "priority": "medium",
+        "dependencies": [],
+        "status": "done",
+        "subtasks": [
+          {
+            "id": 1,
+            "title": "Implement Meeting REST API Endpoints",
+            "description": "Create versioned Next.js (or Express) API routes for meeting lifecycle: POST /api/meetings (request), GET /api/meetings/:id, PATCH /api/meetings/:id?action=reschedule|cancel|confirm, DELETE (admin only). Wire these to Supabase using service layer with type-safe queries.",
+            "dependencies": [],
+            "details": "• Scaffold /pages/api/meetings/[id].ts and /pages/api/meetings/index.ts.\n• Use zod for request/response validation.\n• Create helper supabaseClient service that injects user session.\n• POST: verify mentor availability → insert into meetings (status=requested).\n• PATCH: route ‘action’ param to handlers (stub reschedule/cancel for now) and update row.\n• Return consistent 200/4xx JSON with error codes.\n• Add OpenAPI spec via comment blocks for future codegen.",
+            "status": "done",
+            "testStrategy": "Supertest + Jest: happy path create→get, unauthorized access returns 401, unknown id returns 404."
+          },
+          {
+            "id": 2,
+            "title": "Context Document Upload & meeting_context Table Integration",
+            "description": "Allow mentee to upload prep material (PDF, slide deck) and associate it with a meeting via meeting_context table and Supabase Storage.",
+            "dependencies": [
+              "9.1"
+            ],
+            "details": "• Create storage bucket ‘meeting-context’ with public=false.\n• Write server util getSignedUploadUrl(meetingId, fileName) that enforces user owns meeting.\n• On upload completion, insert row: {meeting_id, file_name, storage_path, uploaded_by, file_type}.\n• Add GET /api/meetings/:id/context to list signed download URLs (expires 1h).",
+            "status": "done",
+            "testStrategy": "Integration: upload 5 MB PDF → receive 200 & storage object exists. Attempt upload for someone else’s meeting → 403."
+          },
+          {
+            "id": 3,
+            "title": "Reschedule & Cancel Business Rules Implementation",
+            "description": "Embed detailed validation and state transitions for rescheduling and cancelling meetings, including 24-hour restriction and automatic notifications.",
+            "dependencies": [
+              "9.1"
+            ],
+            "details": "• Extend PATCH handler: validate meeting.status in {confirmed, requested}.\n• Reschedule: ensure new_start ≥ now+24h else 400.\n• Cancel: only mentee may cancel <24h; mentor any time.\n• Update status field (rescheduled, cancelled) and write audit log row.\n• Emit domain events (\"MEETING_RESCHEDULED\", \"MEETING_CANCELLED\") to notifications queue (Task 10).\n• Add DB constraint trigger to prevent overlapping mentor bookings (uses EXCLUDE gist).\n",
+            "status": "done",
+            "testStrategy": "Jest: attempt reschedule <24h (expect 400), >24h (200). Cancellation rules by role. Property-based tests on time math."
+          },
+          {
+            "id": 4,
+            "title": "Edge Function to Auto-Collect Passive Feedback",
+            "description": "Deploy Supabase Edge Function that fires at meeting.end_time + 15 minutes to parse chat logs (stub) and write feedback rows.",
+            "dependencies": [
+              "9.1",
+              "9.3"
+            ],
+            "details": "• Use supabase.functions.deploy(\"collectPassiveFeedback\").\n• Schedule via pg_cron: SELECT cron.schedule(end_time + interval '15 minutes', 'select invoke_collect_passive_feedback(meeting_id)');\n• Function logic: fetch meeting, ensure status=confirmed.\n• Pull chat transcript from MockCalendarService (Task 2) or return empty.\n• Derive metrics: duration_minutes, num_messages, sentiment_score (placeholder 0).\n• Insert into feedback table with source='passive'.\n• Update meeting.status='completed'.",
+            "status": "done",
+            "testStrategy": "Local supabase edge runtime: mock meeting ended 16 m ago → expect feedback row. Ended 5 m ago → no action."
+          },
+          {
+            "id": 5,
+            "title": "Frontend Booking Workflow Integration",
+            "description": "Wire up existing UI components to consume the new APIs, enabling request, confirm, reschedule, cancel, context upload, and viewing feedback.",
+            "dependencies": [
+              "9.1",
+              "9.2",
+              "9.3",
+              "9.4"
+            ],
+            "details": "• Create React hooks (react-query) useCreateMeeting, useRescheduleMeeting, useCancelMeeting, useUploadContext.\n• Add MeetingForm modal that uses ProfileCard & MatchCard to populate defaults.\n• Dashboard page: list upcoming/past meetings; buttons trigger reschedule/cancel flows.\n• Upload component with drag-and-drop, progress bar, calls getSignedUploadUrl.\n• After meeting completion, FeedbackCard shows passive metrics and link to active feedback form.\n• Ensure optimistic UI updates and error toasts.",
+            "status": "done",
+            "testStrategy": "Cypress E2E: mentee books meeting → mentor confirms (seed session) → mentee uploads context → mentor reschedules → meeting completes → feedback displayed. Assert UI states & API calls."
+          }
+        ]
+      },
+      {
+        "id": 10,
+        "title": "Multi-channel Notification System",
+        "description": "Deliver in-app, email and SMS alerts with user preferences for all time-sensitive events.",
+        "details": "1. Table `notification_preferences`.\n2. Service wrapper: sendInApp, sendEmail, sendSMS(Twilio/mock).\n3. Event bus using supabase.realtime to broadcast.\n4. UI Badge component subscribes to `notifications` channel.",
+        "testStrategy": "• Unit mock Twilio – assert payload.\n• Real-time test: create notification, browser receives within 1s.\n• Preference test: disabled channel is skipped.",
+        "priority": "medium",
+        "dependencies": [],
+        "status": "done",
+        "subtasks": [
+          {
+            "id": 1,
+            "title": "Create notification & preference schema with RLS",
+            "description": "Add `notifications` and `notification_preferences` tables plus security policies to Supabase. Include a DB trigger to emit real-time events on new notifications.",
+            "dependencies": [],
+            "details": "• Add SQL migration files under /supabase/migrations/10_notifications.sql.\n  - Table `notifications` (id UUID PK, user_id UUID FK->users, type text, payload jsonb, seen boolean default false, created_at timestamptz default now()).\n  - Table `notification_preferences` (user_id UUID PK, in_app boolean default true, email boolean default true, sms boolean default false, updated_at timestamptz default now()).\n• Create RLS policies:\n  - `notifications`: users can select/update own rows, insert denied; server role bypass.\n  - `notification_preferences`: users can select/update own row.\n• Create `notify_realtime()` PL/pgSQL function that calls `NOTIFY notifications, row_to_json(NEW)`; add AFTER INSERT trigger on `notifications`.\n• Register channel `notifications` in Supabase dashboard.\n• Seed default pref rows for existing users in seed script.",
+            "status": "done",
+            "testStrategy": "Run migration in CI then psql:\n1) Attempt select from other user → expect permission error.\n2) Insert via privileged role → LISTEN on channel; assert payload received within 1 s."
+          },
+          {
+            "id": 2,
+            "title": "Build Preference Management API & React hook",
+            "description": "Expose REST endpoints and React helpers for users to read/update their notification channel preferences.",
+            "dependencies": [
+              "10.1"
+            ],
+            "details": "• Next.js API route /api/notification-preferences [GET, PATCH].\n  - GET: `supabase.from('notification_preferences').select('*').single()` using session user.\n  - PATCH: Validate body (zod), update row, return updated record.\n• Create `useNotificationPrefs()` hook with react-query that fetches/updates prefs and provides mutators to UI settings page.\n• Wire hook into existing Settings page placeholder.\n• Add optimistic UI updates with rollback on failure.",
+            "status": "done",
+            "testStrategy": "Jest + supertest:\n- GET without auth → 401.\n- PATCH toggling sms=false → response matches DB.\nReact Testing Library: hook updates state after mutation."
+          },
+          {
+            "id": 3,
+            "title": "Implement NotificationDispatcher service layer",
+            "description": "Create a server-side module that decides which channels to use per user and calls channel senders (in-app, email, SMS).",
+            "dependencies": [
+              "10.1",
+              "10.2"
+            ],
+            "details": "• Inside /lib/notifications/ create:\n  - sendInApp(userId, payload) → insert into `notifications`.\n  - sendEmail(user, payload) → nodemailer (dev) / Postmark (prod) stubbed.\n  - sendSMS(user, payload) → Twilio or mock adapter (based on env var USE_MOCK).\n• NotificationDispatcher.send(userId, type, payload) flow:\n  1. Fetch `notification_preferences` for user.\n  2. For each enabled channel, invoke corresponding sender.\n  3. Wrap all promises; log failures but continue.\n• Export typescript interfaces so other features can publish events.\n• Add environment variable scaffolding for TWILIO_*, EMAIL_API_KEY, etc.",
+            "status": "done",
+            "testStrategy": "Jest:\n- Mock preference variations; assert channels called correctly.\n- Inject mock Twilio client; verify payload formatting.\n- Simulate sender failure; ensure others still execute."
+          },
+          {
+            "id": 4,
+            "title": "Connect event bus & real-time client subscriptions",
+            "description": "Wire Supabase Realtime to broadcast new notifications and provide a client helper hook for components to subscribe.",
+            "dependencies": [
+              "10.1",
+              "10.3"
+            ],
+            "details": "• Server: no extra code—trigger in 10.1 already emits notifications when NotificationDispatcher inserts rows.\n• Client helper `useRealtimeNotifications()`:\n  - `supabase.channel('notifications').on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'notifications', filter: 'user_id=eq.<currentUserId>'}, handler)`.\n  - Keeps local React Query cache in sync, mark unseen count.\n• Add retry/back-off and unsubscribe on unmount.\n• Expose callback for toast pop-ups.",
+            "status": "done",
+            "testStrategy": "Vitest + @supabase/supabase-js mocked Realtime:\n- Emit fake payload → expect handler fired within 100 ms.\nCypress real browser test: create notification via API, badge updates within 1 s."
+          },
+          {
+            "id": 5,
+            "title": "Integrate UI Badge & Notification Center with dispatcher",
+            "description": "Finalize front-end components to display unseen counts, list notifications, and mark them as read, completing end-to-end flow.",
+            "dependencies": [
+              "10.4"
+            ],
+            "details": "• Update existing Badge component to consume `useRealtimeNotifications()` and show unseen count.\n• Create NotificationCenter modal/side-panel listing latest 50 notifications with icons per type.\n  - Click marks `seen=true` via PATCH /api/notifications/:id.\n• Add Settings toggle UI leveraging `useNotificationPrefs()` (10.2).\n• Expose `notify()` helper for other front-end actions to trigger NotificationDispatcher through an RPC /api/notify endpoint.\n• Ensure responsive design for mobile.\n• Accessibility: ARIA live region for new alerts.",
+            "status": "done",
+            "testStrategy": "Cypress E2E:\n1. Login as user with sms/email disabled → trigger event → badge increments → click center → marks read.\n2. Toggle email preference, create event, verify no email sent via mock mailer.\nVisual regression snapshot on NotificationCenter."
+          }
+        ]
+      },
+      {
+        "id": 11,
+        "title": "Admin Dashboard & Analytics",
+        "description": "Build staff/admin React pages with KPIs, user moderation and export tools.",
+        "details": "1. Next.js route /admin guarded by middleware (role=admin).\n2. Charts via @supabase/ui + Chart.js: utilization, match success, engagement.\n3. Table with user actions, ability to deactivate user.\n4. CSV export using json2csv.",
+        "testStrategy": "• Cypress: non-admin redirected.\n• Aggregate query unit tests for KPI calculations.\n• Export test: 200 response with text/csv header.",
+        "priority": "medium",
+        "dependencies": [],
+        "status": "done",
+        "subtasks": [
+          {
+            "id": 1,
+            "title": "Configure /admin Route & Role-Guarding Middleware",
+            "description": "Create the protected Next.js admin entry point and middleware so that only users with role=\"admin\" (or \"staff\") can access any dashboard pages.",
+            "dependencies": [],
+            "details": "• Add pages/admin/index.tsx (and _app.tsx adjustments if necessary).\n• Implement Next.js middleware.ts at project root:\n  – Use createMiddlewareSupabaseClient to extract session.\n  – Read `user.app_metadata.role`; if not `admin`/`staff`, redirect to \"/\".\n• Reuse existing Header and Sidebar; mount a new AdminLayout with placeholder sections for KPI cards, moderation table, and export controls.\n• Set up route grouping: /admin/kpis, /admin/users, /admin/export for easier page-level code-splitting.\n• Ensure middleware is added to matcher in next.config.js so it applies to every /admin/** path.",
+            "status": "done",
+            "testStrategy": "Cypress: login as non-admin, navigate to /admin → expect 302 to /.  Jest: unit-test middleware with mock request objects for admin vs non-admin."
+          },
+          {
+            "id": 2,
+            "title": "Implement KPI Aggregation API Endpoints",
+            "description": "Build serverless API routes (or Supabase edge functions) that compute and return utilization, match-success, and engagement metrics required by the dashboard.",
+            "dependencies": [],
+            "details": "• SQL layer:\n  – Create Postgres views or materialized views (e.g., kpi_utilization_v, kpi_match_success_v) joining matches, sessions, and log tables.\n  – Each view should expose `date`, `value`, and `label` columns for easy charting.\n• Node layer:\n  – Add /pages/api/admin/kpis.ts (REST) that accepts query param `type` (utilization|match|engagement).\n  – Inside handler call supabase.from(<view>).select(). Order by date.\n  – Serialize as JSON { labels: [...], data: [...] }.\n  – Ensure route checks admin session via `withApiAuth` helper.\n• Wire typings via Zod to guarantee response shape.",
+            "status": "done",
+            "testStrategy": "Jest: mock supabase client, assert correct SQL view selected and shape of output. Integration test against local Supabase using seeded mock data verifying values."
+          },
+          {
+            "id": 3,
+            "title": "Render KPI Charts in Admin Dashboard",
+            "description": "Create React chart components that consume the KPI API and display utilization, match success, and engagement metrics inside /admin.",
+            "dependencies": [
+              "11.1",
+              "11.2"
+            ],
+            "details": "• Under components/admin create KpiChart.tsx that wraps <Chart type=\"line\"/> from @supabase/ui using Chart.js under the hood.\n• Use SWR to fetch `/api/admin/kpis?type=<kpi>`; map response to Chart.js `datasets`.\n• Place three <KpiChart/> instances in pages/admin/kpis.tsx, each with its own title and color scheme.\n• Add loading and error states with Skeleton components.\n• Ensure charts are responsive within existing AdminLayout grid.",
+            "status": "done",
+            "testStrategy": "React Testing Library: mock fetch and verify chart receives correct props. Cypress: seed mock data, visit /admin/kpis, ensure 3 canvases render with non-zero datapoints."
+          },
+          {
+            "id": 4,
+            "title": "Build User Moderation Table & Deactivation Flow",
+            "description": "Provide staff the ability to view users, search/filter, and deactivate/reactivate accounts directly from the dashboard.",
+            "dependencies": [
+              "11.1"
+            ],
+            "details": "• API: /pages/api/admin/users.ts supports GET (list with pagination/search) and PATCH (activate/deactivate). PATCH body: { userId, active: boolean } → calls supabase.auth.admin.updateUser.\n• UI: pages/admin/users.tsx\n  – Use react-table to render columns: Name, Email, Role, Status, Actions.\n  – Row action button toggles status; on click invoke PATCH and optimistic UI update.\n  – Add debounce search input and role filter dropdown.\n• Add confirmation modal before disabling.\n• Reuse ProfileCard styling for quick user avatar rendering.",
+            "status": "done",
+            "testStrategy": "Jest: API route unit tests for status change (mock supabase). Cypress: deactivate a user, reload page, confirm status persists; search for \"mentor\" filters rows."
+          },
+          {
+            "id": 5,
+            "title": "Integrate CSV Export Tool for KPIs & Users",
+            "description": "Allow admins to export either KPI datasets or current user table view as CSV using json2csv.",
+            "dependencies": [
+              "11.1",
+              "11.2"
+            ],
+            "details": "• Add /pages/api/admin/export.ts:\n  – Accept query { target:\"kpis\"|\"users\", type? }.\n  – For users: reuse query logic from users.ts and convert array to CSV via json2csv.\n  – For kpis: delegate to KPI aggregation, shape for CSV, convert.\n  – Set headers: Content-Type: text/csv; Content-Disposition: attachment; filename.\n• UI: add \"Export CSV\" button in both /admin/kpis and /admin/users pages. On click, call fetch, convert response to blob, trigger download via `<a download>` or file-saver.\n• Add tooltip indicating exported range (e.g., last 90 days).",
+            "status": "done",
+            "testStrategy": "Unit: hit export API with mocked data, assert 200 & header. Cypress: click Export, wait for download, read blob, ensure first line contains expected column headers."
+          }
+        ]
+      },
+      {
+        "id": 12,
+        "title": "End-to-End Integration & QA",
+        "description": "Connect UI components to APIs, write comprehensive tests, accessibility & performance audits.",
+        "details": "1. Wire Header/Sidebar/ProfileCard/MatchCard using SWR hooks.\n2. Add optimistic mutations and error boundaries.\n3. Supabase subscriptions for real-time updates (e.g., new match).\n4. Jest + React Testing Library unit tests (≥80% coverage).\n5. Cypress E2E scenarios: signup→match→book→meet.\n6. Lighthouse CI: target <1s TTI.\n7. axe-core accessibility pass.",
+        "testStrategy": "• Coverage threshold gate in CI.\n• E2E pipeline runs on PR – all workflows green.\n• Lighthouse score asserted ≥90 perf, ≥95 a11y.",
+        "priority": "medium",
+        "dependencies": [],
+        "status": "done",
+        "subtasks": [
+          {
+            "id": 1,
+            "title": "Wire Core UI Components with SWR Data Hooks",
+            "description": "Connect Header, Sidebar, ProfileCard, and MatchCard components to Supabase-backed APIs using SWR hooks so that data flows end-to-end from database to UI with loading/error states handled.",
+            "dependencies": [],
+            "details": "1. Create typed fetchers in /lib/api.ts that call profile, match, and notification endpoints with Supabase auth headers.\n2. Build reusable useCurrentUser(), useMatches(), useProfile(id) hooks with swr<key,Data> signature and stale-while-revalidate strategy.\n3. Inject hooks into components: \n   • Header → useCurrentUser() for avatar/name.\n   • Sidebar → useCurrentUser() for role-gated menu.\n   • ProfileCard → useProfile(profileId).\n   • MatchCard → useMatches() list + derive unread state.\n4. Show skeleton loaders until data is ready; map fetch errors to a generic <InlineError/>.\n5. Export hook types via index.ts so tests and other tasks can import.\n6. Commit Storybook stories demonstrating loaders, success, and error states.",
+            "status": "done",
+            "testStrategy": "Jest + RTL component tests with mocked SWR responses: expect loader → rendered data; use MSW to stub /api/profile and /api/matches endpoints."
+          },
+          {
+            "id": 2,
+            "title": "Optimistic Mutations, Global Error Boundaries & Real-Time Subscriptions",
+            "description": "Enable instant UI feedback for create/update actions, introduce a top-level ErrorBoundary, and stream match updates through Supabase Realtime.",
+            "dependencies": [
+              "12.1"
+            ],
+            "details": "1. Add mutate callbacks to useMatches() that accept optimisticData and rollbackOnError flags for actions: requestMatch(), cancelMatch(), acceptMatch().\n2. Implement <AppErrorBoundary> in /components/errors/ErrorBoundary.tsx using react-error-boundary; wrap _app.tsx.\n3. Subscribe to `channel('public:matches')` with supabase.channel().on('postgres_changes', {...}) inside a useSupabaseSubscription hook; on INSERT, call mutate('/matches').\n4. Display toast notifications on subscription events via react-hot-toast.\n5. Document hook usage and error patterns in README.",
+            "status": "done",
+            "testStrategy": "Jest unit tests: simulate optimistic mutation success/fail; verify rollback and toast. Mock Supabase Realtime with emitter to assert SWR cache update."
+          },
+          {
+            "id": 3,
+            "title": "Unit & Integration Test Suite ≥80% Coverage",
+            "description": "Author comprehensive Jest + React Testing Library tests for components, hooks, and utilities to achieve the CI-enforced 80 % statement/branch/line coverage threshold.",
+            "dependencies": [
+              "12.1",
+              "12.2"
+            ],
+            "details": "1. Configure jest.config.ts with ts-jest, jest-environment-jsdom, and coverage thresholds { statements:80, branches:80, lines:80 }.\n2. Stub Supabase client with jest.mock in setupTests.ts; use msw to intercept network calls.\n3. Write tests: \n   • Components: Header, Sidebar, ProfileCard, MatchCard render correct data & states.\n   • Hooks: useMatches optimistic path and error path.\n   • Utilities: date/time helpers for meeting schedule.\n4. Add npm script \"test:ci\" that runs jest --runInBand --coverage.\n5. Fail GitHub Actions job if coverage < threshold.",
+            "status": "done",
+            "testStrategy": "Run `npm run test:ci` in PR checks; jest-watch enabled locally."
+          },
+          {
+            "id": 4,
+            "title": "Cypress End-to-End Flow: signup → match → book → meet",
+            "description": "Create robust Cypress tests simulating a new user signup, matching with a mentor, booking a meeting, and joining the meeting, wired to the real backend with seeded data.",
+            "dependencies": [
+              "12.1",
+              "12.2",
+              "12.3"
+            ],
+            "details": "1. Add cypress.config.ts with baseUrl http://localhost:3000 and video artifacts.\n2. Use `supabase db reset && npm run seed:mock` in `pretest:e2e` to start from clean state.\n3. Test steps:\n   • Signup page: fill email/password → intercept verification email via MOCK_EMAIL inbox.\n   • Login → land on dashboard.\n   • Browse mentee list, click “Request Match”.\n   • Receive real-time match confirmation (assert toast).\n   • Click “Book Meeting”, pick slot, confirm → calendar service mocked.\n   • Navigate to /meet/room, assert Jitsi iframe loads.\n4. Tag test as @critical and run `npx cypress run --record` in CI.\n5. Publish reports via cypress-github-action artifact upload.",
+            "status": "done",
+            "testStrategy": "Command `npm run e2e:ci` on every PR; retries=2; screenshots on failure."
+          },
+          {
+            "id": 5,
+            "title": "Performance & Accessibility CI Gates (Lighthouse CI + axe-core)",
+            "description": "Automate Lighthouse and axe-core audits with enforceable thresholds (TTI<1 s, perf≥90, a11y≥95) that run after build and block merges on regressions.",
+            "dependencies": [
+              "12.1",
+              "12.2",
+              "12.3",
+              "12.4"
+            ],
+            "details": "1. Install lighthouse-ci and @axe-core/cli as dev deps.\n2. Add lighthouserc.js targeting pages: /, /dashboard, /profile/[id]. Set budgets { interactive: 1000 }.\n3. Configure GitHub Action workflow lighthouse.yml: build Next.js → start server on :3000 → `npx lhci autorun`.\n4. Write script `npm run a11y` that runs `axe http://localhost:3000 --exit`. Combine into same workflow.\n5. Use `--threshold` flags to break CI when perf <90 or a11y <95.\n6. Upload HTML reports as build artifacts and comment summary on PR via GitHub API.",
+            "status": "done",
+            "testStrategy": "Manual: run `npm run lh` locally to view scores. CI: ensure workflow exits non-zero on threshold breach; verify success on green build."
+          }
+        ]
+      },
+      {
+        "id": 13,
+        "title": "Dockerize Next.js POC on Port 6001",
+        "description": "Create Dockerfile and docker-compose setup to run the Capital Factory Next.js proof-of-concept on port 6001 with hot-reload and environment variable support.",
+        "details": "1. Project structure\n   • /Dockerfile\n   • /docker-compose.yml\n   • /.dockerignore\n   • /scripts/docker-entry.sh (optional – e.g. install deps, run dev)\n\n2. Dockerfile (Node 18-alpine)\n   ```Dockerfile\n   # Stage 0 – base\n   FROM node:18-alpine AS base\n   WORKDIR /app\n   ENV PATH=\"/app/node_modules/.bin:$PATH\"\n   COPY package*.json ./\n   RUN npm ci --legacy-peer-deps\n\n   # Stage 1 – dev runtime (hot reload)\n   FROM base AS dev\n   COPY . .\n   EXPOSE 6001\n   CMD [\"npm\",\"run\",\"dev\",\"--\",\"-p\",\"6001\"]\n\n   # Stage 2 – prod build (future use)\n   FROM base AS builder\n   COPY . .\n   RUN npm run build\n   FROM node:18-alpine AS prod\n   WORKDIR /app\n   COPY --from=builder /app .\n   EXPOSE 6001\n   CMD [\"npm\",\"start\",\"-p\",\"6001\"]\n   ```\n   • Uses multi-stage so same Dockerfile serves dev & prod.\n   • Ensures no root user (add `USER node` if company policy requires).\n\n3. docker-compose.yml\n   ```yaml\n   version: \"3.9\"\n   services:\n     web:\n       build:\n         context: .\n         target: dev\n       ports:\n         - \"6001:6001\"   # avoids 3000/4000/5000/7000 collisions\n       volumes:\n         - .:/app         # code hot reload\n         - node_modules:/app/node_modules # avoid host-side pollution\n       environment:\n         - NEXT_PUBLIC_API_URL=http://localhost:8000\n         - NODE_ENV=development\n       env_file:\n         - .env.development.local\n   volumes:\n     node_modules:\n   ```\n   • Named volume keeps container-strength node_modules while still letting code mount.\n   • `.env*` files ignored via `.gitignore` to protect secrets.\n\n4. .dockerignore\n   ```\n   node_modules\n   .next\n   *.log\n   .env*\n   ```\n\n5. Hot reload considerations\n   • Next.js watches files; mounting host code triggers recompile.\n   • For Macs using Docker Desktop, set `CHOKIDAR_USEPOLLING=1` in env if file events don’t propagate.\n\n6. Documentation (README section)\n   • `docker compose up --build` – starts dev server on http://localhost:6001.\n   • `docker compose -f docker-compose.yml -f docker-compose.prod.yml up` for prod (optional secondary file).\n\n7. CI integration\n   • Add `docker build --target prod` step in pipeline to ensure image is buildable.\n   • Cache npm CI layer.\n\n8. Future extensions\n   • Add nginx sidecar for SSR caching.\n   • Push images to GHCR with version tags.\n",
+        "testStrategy": "1. Lint & Build\n   • `docker build --target prod -t cf-poc:prod .` completes without error.\n\n2. Compose up (dev)\n   • Run `docker compose up`.\n   • Curl http://localhost:6001 returns HTTP 200 and contains `<title>` from Next.js.\n\n3. Hot reload\n   • Edit `pages/index.tsx` text, save, observe server recompiles and browser refresh shows change within 5 s.\n\n4. Environment variables\n   • Add `TEST_VARIABLE=hello` to `.env.development.local`, `console.log(process.env.TEST_VARIABLE)` in page, reload browser → “hello” visible.\n\n5. Port collision check\n   • Attempt to start another service on 3000 → both run simultaneously confirming compose uses 6001.\n\n6. Volume persistence\n   • Stop containers; delete host node_modules; start containers → app still runs (node_modules preserved in volume).\n\n7. Security scan\n   • Execute `docker scan cf-poc:prod` – critical vulnerabilities ≤ company threshold.\n",
+        "status": "pending",
+        "dependencies": [],
+        "priority": "high",
+        "subtasks": []
+      },
+      {
+        "id": 14,
+        "title": "Cloud Supabase Project Provisioning & Docker-Aware Migration Pipeline",
+        "description": "Spin up the production Supabase project, wire its credentials into the code-base, automate schema/auth configuration, and extend the Docker stack so local and CI environments transparently talk to the remote instance.",
+        "details": "1. Create project – In the Supabase dashboard (or `supabase projects create`), create the production project in the closest region, Postgres 15.\n   • Capture NEXT_PUBLIC_SUPABASE_URL, NEXT_PUBLIC_SUPABASE_ANON_KEY and SUPABASE_SERVICE_ROLE_KEY.\n   • Add them to 1Password → vault “Prod/Platform”.  \n2. Link CLI – From repository root run `supabase link --project-ref <ref>`; commit the generated `.supabase/project.json` (no secrets).\n3. Environment files –\n   • Extend `.env.local`, `.env.example`, and `docker/.env` with the three new vars (keep existing ones from Task-1).\n   • Update `/lib/supabase.ts` to reference `NEXT_PUBLIC_*` when running in browser.\n4. Database migration pipeline –\n   • Re-use SQL inside `/supabase/migrations` from Task-3.\n   • Add GitHub Action `.github/workflows/supabase-deploy.yml`:\n     ```yaml\n     jobs:\n       deploy:\n         runs-on: ubuntu-latest\n         steps:\n           - uses: actions/checkout@v3\n           - uses: supabase/setup-cli@v1\n             with: { version: 1.158.0 }\n           - run: supabase link --project-ref ${{ secrets.SUPABASE_REF }}\n           - run: supabase db push --password ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}\n     ```\n   • Protect branch → main only.\n5. Auth configuration – In the Supabase dashboard:\n   • Enable email+password provider, magic-link off, JWT exp 24 h.\n   • Set SITE_URL to `https://cf-poc.vercel.app` and `http://localhost:6001` for dev.\n   • Copy the JWT secret to repo secret `SUPABASE_JWT_SECRET` (Task-4 will consume).\n6. Row Level Security bootstrap – Execute `supabase db remote set-rls --all` so policies from migrations are active.\n7. Docker integration – Amend `docker-compose.yml` (created in Task-13):\n   ```yaml\n   services:\n     app:\n       environment:\n         - NEXT_PUBLIC_SUPABASE_URL=${NEXT_PUBLIC_SUPABASE_URL}\n         - NEXT_PUBLIC_SUPABASE_ANON_KEY=${NEXT_PUBLIC_SUPABASE_ANON_KEY}\n     # Optional local DB for offline mode\n     supabase:\n       image: supabase/postgres:15\n       ports: [\"54322:5432\"]\n       command: [\"postgres\"]\n   ```\n   • Add `scripts/docker-entry.sh` guard: if `DEV_REMOTE_SUPABASE=true` skip local DB spin-up.\n8. Documentation – Update README “Deployment > Supabase” with: creating project, linking CLI, running `npm run db:migrate`, switching between remote/local modes.",
+        "testStrategy": "• CLI smoke test: `supabase db list` returns ≥1.\n• Migration test: push latest migration to a disposable branch DB, query `information_schema.tables` for `reputation_snapshots` (from Task-3).\n• GitHub Action dry-run on PR: set `DEPLOY=false` and assert workflow passes without changing schema (exit 0).\n• Authentication test: from local Next.js dev server, call `supabase.auth.signUp` with throw-away email, expect `user` object with `id` and no error.\n• Docker test: `docker compose --profile dev up -d` then `curl http://localhost:6001/api/health` ⇒ 200 and `.supabase` env vars visible in container.\n• RLS probe: using service role key, insert forbidden row and expect success; using anon key expect 42501 permission denied.",
+        "status": "pending",
+        "dependencies": [
+          1,
+          3,
+          13
+        ],
+        "priority": "high",
+        "subtasks": []
+      },
+      {
+        "id": 15,
+        "title": "Execute Supabase Migrations & Seed Enhanced Austin Tech Dataset",
+        "description": "Apply the latest database migrations to the cloud Supabase project and populate it with a rich Austin-tech mock dataset (200+ users, 2 500+ meetings, realistic company records for Dell, IBM, Indeed, Bumble, etc.).",
+        "details": "1. Consolidate seed sources\n   • Merge existing mock data (from prior tasks) with new CSV/JSON fixtures representing companies, users, profiles, meetings, availability and feedback.  \n   • Place files in /supabase/seeds/phase3/ with clear naming (companies.csv, users.json, meetings.parquet, …).\n\n2. Verify/extend migration files\n   • Inspect /supabase/migrations/* created in Task-3; add ALTER statements only if the new dataset requires schema tweaks (e.g., company.logo_url, meeting_location enum).  \n   • Generate a new timestamped migration via `supabase migration new phase3-seed-prep` and commit.\n\n3. Seed-loader script (TypeScript, executed with node)\n   • Location: /scripts/seed-phase3.ts.  \n   • Import `@supabase/supabase-js` with SERVICE_ROLE key (unrestricted).  \n   • Temporarily disable RLS inside a single transaction:\n     ```sql\n     begin;\n     alter table all in schema public disable row level security;\n     -- seed happens here\n     alter table all in schema public enable row level security;\n     commit;\n     ```\n     Use `supabase.rpc('execute_sql', …)` or `pg` client to run the block.\n   • Bulk-insert: use `COPY` for CSVs (fast) and batched `insert()` for JSON collections.  \n   • Seed volume targets: ≥200 rows in users/profiles, ≥2 500 rows in meetings, ≥4 companies (Dell, IBM, …) with realistic metadata.\n\n4. Automation hooks\n   • Add npm script: `\"db:migrate:seed\": \"supabase db push && ts-node scripts/seed-phase3.ts\"`.  \n   • Extend CI workflow (supabase-cloud & docker compose) to run the script on the `staging` branch; guard production with a manual approval job.\n\n5. Documentation\n   • Update README → “Phase 3 Seeding” section with run commands, dataset provenance and GDPR-safe disclaimer.\n\n6. Roll-back strategy\n   • Tag the DB before seeding: `supabase db dump -f dumps/pre-phase3.sql`.  \n   • Provide `npm run db:rollback:phase3` that restores the dump if KPIs fail.\n\n7. Performance considerations\n   • Create partial indexes on meetings(start_time) and companies(name) if explain plans show >1 000 ms.  \n   • Vacuum/Analyze after seed to refresh stats.\n",
+        "testStrategy": "1. Migration smoke test\n   • `supabase db reset && npm run db:migrate:seed` executes locally without error.\n   • Query `information_schema.tables` to assert new columns (e.g., company.logo_url) exist.\n\n2. Seed volume assertions (Jest + pg)\n   ```ts\n   expect(count('users')).toBeGreaterThanOrEqual(200);\n   expect(count('meetings')).toBeGreaterThanOrEqual(2500);\n   expect(count('companies')).toBe(4);\n   ```\n\n3. Referential integrity\n   • Randomly sample 100 meetings → ensure `mentor_id` & `mentee_id` reference valid users and `company_id` exists.  \n   • `SELECT COUNT(*) FROM meetings m LEFT JOIN users u ON m.mentor_id = u.id WHERE u.id IS NULL` returns 0.\n\n4. RLS re-enable check\n   • After seeding, authenticate as anonymous user and attempt `SELECT * FROM meetings` → expect permission denied.\n\n5. Performance regression\n   • `EXPLAIN ANALYZE` on `SELECT * FROM meetings ORDER BY start_time DESC LIMIT 50` executes <150 ms on staging.\n\n6. CI pipeline\n   • GitHub Action runs `npm run db:migrate:seed -- --dry-run` and exits 0.\n\n7. Roll-back test\n   • Trigger `npm run db:rollback:phase3`; database returns to pre-seed counts (<10 rows in tables).\n",
+        "status": "pending",
+        "dependencies": [
+          1,
+          3,
+          14
+        ],
+        "priority": "high",
+        "subtasks": []
+      },
+      {
+        "id": 16,
+        "title": "Phase 4 Comprehensive Testing & Performance Validation",
+        "description": "Execute end-to-end functional, regression and performance tests across all major subsystems and certify the Dockerized POC running on port 6001 is release-ready for executive review.",
+        "details": "1. Test Environment\n   • Use docker-compose stack from Task-13; expose Next.js app on http://localhost:6001 and connect to the cloud Supabase project.\n   • Load the enhanced Austin data set (≈200 users, ≈2 500 meetings) to approximate production volume.\n\n2. Functional Regression Suite\n   a. API Endpoints\n      • Write Supertest- or MSW-driven integration tests for every REST/edge function defined in Tasks 4, 6, 7, 8, 11.\n      • Assert correct HTTP codes, JSON schemas (using zod), RLS enforcement and pagination headers.\n   b. Authentication Flow (Task-4)\n      • Cypress journey: sign-up → e-mail verify (stub) → login → role-gated navigation.\n      • JWT expiry/refresh coverage.\n   c. Admin Dashboard (Task-11)\n      • Verify KPI visualisations render with seeded analytics.\n      • Exercise moderation actions (deactivate user) and CSV export.\n   d. AI Matching Engine (Task-6)\n      • Golden-file test: given fixed embeddings, expect deterministic top-3 matches and explanation object.\n      • Validate Redis cache hit rate >80 % across repeated calls.\n   e. Reputation System (Task-8)\n      • Run nightly cron locally via `supabase functions invoke` and assert reputation snapshots/threshold enforcement.\n   f. Booking System (Task-7)\n      • Multi-timezone E2E: create recurring slot, attempt conflicting booking (expect 409), confirm ICS generation.\n\n3. Cross-cutting Scenarios\n   • “Happy Path” mentor-mentee flow: signup → match recommendation → book meeting → post-meeting reputation update → admin review.\n   • Error handling: simulate network failure, expired token, low-reputation access, missing scopes.\n\n4. Performance & Load Benchmarking\n   • Use k6 scripts to hit critical endpoints at 50, 100, 250 RPS for 5 minutes; record P95 latency (<500 ms API, <2 s full page load).\n   • Lighthouse CI against http://localhost:6001 – targets: Performance ≥90, TTI <1 s, CLS <0.1.\n   • Observe container resource usage with `docker stats`; memory ceiling ≤512 MB, CPU ≤1 vCPU average.\n\n5. Accessibility & Compliance\n   • axe-core automated audit; resolve critical violations (ARIA, colour contrast).\n   • Check GDPR/PII logging: no personal data in server logs under `DEBUG` level.\n\n6. Reporting & Sign-off\n   • Produce Phase 4 test report (Markdown + CI artefacts): pass/fail matrix, perf graphs, identified defects and patch references.\n   • Update README with “How to review on port 6001” instructions for the boss.\n",
+        "testStrategy": "CI Pipeline (GitHub Actions)\n1. Spin up docker-compose (Task-13), seed DB, run migrations.\n2. Jest unit + integration tests must pass with ≥90 % coverage.\n3. Cypress headless run executes full E2E matrix on Chrome & Firefox; all specs green.\n4. k6 load test step uploads summary JSON; workflow fails if P95 latency or error-rate thresholds breached.\n5. Lighthouse + axe audits run via `@lhci/cli` and `cypress-axe`; thresholds enforced.\n6. On manual trigger, generate HTML/Markdown test report and attach as build artefact.\n7. QA lead reviews artefact; once all exit criteria met, tag repo with `v0.9.0-boss-demo` and notify stakeholders.",
+        "status": "pending",
+        "dependencies": [
+          4,
+          6,
+          7,
+          8,
+          11,
+          13
+        ],
+        "priority": "high",
+        "subtasks": []
+      },
+      {
+        "id": 17,
+        "title": "Dual-Port Demo Docker Compose Setup (Mentor 6001 / Mentee 6002)",
+        "description": "Create a dedicated compose file that spins up two isolated instances of the Next.js POC so the demo video can simultaneously showcase the mentor (Sarah Chen) view on port 6001 and the mentee (Alex Thompson) view on port 6002.",
+        "details": "1. Directory & file layout\n   • /docker/demo/docker-compose.demo.yml (keep inside a new docker/demo folder so it doesn’t pollute the default dev stack)\n   • /docker/demo/.env.mentor  – env vars for Sarah-mentor instance\n   • /docker/demo/.env.mentee  – env vars for Alex-mentee instance\n   • /README.md – “Running the dual-port demo” section\n\n2. Compose definition\n   version: \"3.8\"\n   services:\n     mentor:\n       image: cf-poc:dev        # built in Task-13\n       container_name: poc-mentor\n       env_file: .env.mentor\n       ports: [\"6001:3000\"]    # internal port stays 3000, host 6001\n       volumes:\n         - ..:/app              # hot-reload like Task-13\n       command: [\"npm\",\"run\",\"dev\",\"--\",\"-p\",\"3000\"]\n\n     mentee:\n       image: cf-poc:dev\n       container_name: poc-mentee\n       env_file: .env.mentee\n       ports: [\"6002:3000\"]\n       volumes:\n         - ..:/app\n       command: [\"npm\",\"run\",\"dev\",\"--\",\"-p\",\"3000\"]\n\n3. Environment variable strategy\n   • NEXT_PUBLIC_USER_ROLE=mentor|mentee – consumed by Next.js to switch feature flags, default pages, colour theme, etc.\n   • Persist existing SUPABASE_* vars so both containers talk to the same backend.\n\n4. App-side glue (minimal)\n   • Create utils/getUserRole.ts that returns process.env.NEXT_PUBLIC_USER_ROLE || \"mentee\".\n   • Where role-specific behaviour is needed in the UI (header greeting, default landing page, nav items) gate with getUserRole(). No data-model changes.\n\n5. Makefile helper\n   demo:\n       docker compose -f docker/demo/docker-compose.demo.yml up --build --remove-orphans\n\n6. CI support\n   • Add a “demo” job in GitHub Actions that builds the two services (no run) to ensure the file stays green.\n\n7. Docs & Developer-experience\n   • README badge: `make demo` => http://localhost:6001 (mentor) & http://localhost:6002 (mentee).\n   • Explain how to live-edit code; both containers will hot-reload independently.\n",
+        "testStrategy": "Manual & automated steps\n1. Local smoke test\n   a. Run `make demo`.\n   b. Wait until both mentor and mentee containers log \"compiled successfully\".\n   c. Hit http://localhost:6001 → page title shows \"Mentor Dashboard\" (or other mentor-specific copy).\n   d. Hit http://localhost:6002 → title shows \"Mentee Dashboard\".\n\n2. Hot-reload verification\n   • Edit pages/index.tsx text → both containers auto-rebuild; confirm changes appear at both ports within 3 s.\n\n3. Role isolation check (Jest + React Testing Library)\n   • Inject NEXT_PUBLIC_USER_ROLE=mentor → render <Header /> → expect “Welcome, Sarah”.\n   • NEXT_PUBLIC_USER_ROLE=mentee → render → expect “Welcome, Alex”.\n\n4. End-to-end sanity (Cypress)\n   • Visit / as mentor; run through booking flow; assert sidebar contains \"Mentor Resources\".\n   • Switch baseUrl to :6002; assert sidebar omits that link.\n\n5. CI job\n   • `docker compose -f docker/demo/docker-compose.demo.yml config` passes (valid YAML).\n   • `docker compose -f docker/demo/docker-compose.demo.yml build` completes <5 min with no errors.",
+        "status": "done",
+        "dependencies": [
+          13
+        ],
+        "priority": "high",
+        "subtasks": []
+      },
+      {
+        "id": 18,
+        "title": "Mentor-Facing Dashboard & Interaction UI",
+        "description": "Create Next.js pages, components and hooks that give mentors a dedicated dashboard to review mentee requests, manage availability and accept/decline meetings, including role-aware navigation.",
+        "details": "1. Routing & Auth\n   • Add a top-level route group /mentor guarded by middleware that checks Supabase `role = 'mentor'`; non-mentors are redirected to /403.\n   • Pages:\n     ├── /mentor/index.tsx         → MentorDashboard\n     ├── /mentor/availability.tsx  → AvailabilityManager\n     └── _app.tsx layout injection → MentorNavBar\n\n2. MentorDashboard\n   • Fetch all meetings where status = 'pending' AND mentor_id = auth.uid() with `useSWR('/api/meetings?status=pending')`.\n   • Table columns: date (Luxon formatted in mentor’s TZ), mentee name, topic, requested duration, actions.\n   • Actions\n     accept(id):   PATCH /api/meetings/{id} { status:\"accepted\" }\n     decline(id):  PATCH /api/meetings/{id} { status:\"declined\" }\n   • Optimistic UI via SWR mutate; on error revert & toast.\n\n3. AvailabilityManager (Task-7 integration)\n   • Read current RRULE slots GET /api/availability?mentor_id=me.\n   • Form builder with react-rrule-generator letting mentors add/update RRULE strings.\n   • POST /api/availability (body: { rrule, timezone }) on save; success toast.\n   • Calendar preview component shows generated occurrences for next 4 weeks using rrule.js.\n\n4. Mentor-Specific Navigation\n   • `<MentorNavBar>` with links: Dashboard, Availability, Past Meetings, Settings.\n   • Highlight active route; collapses on small screens.\n\n5. State Management & Reusability\n   • Create `hooks/useMeetings.ts`, `hooks/useAvailability.ts` that wrap Supabase client and expose typed data using Zod schemas.\n   • Colocate Zod types with API route validators to ensure end-to-end type safety via `zodios` or tRPC-style share.\n\n6. Styling\n   • Use Tailwind CSS components consistent with existing design system; add mentor-specific color accent (#357EDD).\n\n7. Accessibility & i18n\n   • All interactive controls receive aria-labels; ensure keyboard focus order is logical.\n   • Strings pulled from existing i18n library; add keys under `en/mentor.json`.\n\n8. Docs\n   • Update STORYBOOK with MentorDashboard and AvailabilityManager stories.\n   • Add README section “Mentor UI” with local dev instructions (`npm run dev:mentor`).\n",
+        "testStrategy": "1. Unit / Component Tests (Jest + React Testing Library)\n   • Renders MentorDashboard with mocked pending requests → expect table rows == 3.\n   • Clicking Accept calls PATCH and row disappears (optimistic update).\n   • AvailabilityManager: After saving valid RRULE, expect POST to be called and toast “Saved”.\n\n2. Integration / E2E (Cypress)\n   a. Login as seeded mentor (supabase auth helper).\n   b. Visit /mentor → should see pending request card for “Alex Thompson”.\n   c. Click Decline → row animates out, notification ‘Declined’ appears.\n   d. Navigate to Availability → add weekly slot Tuesday 14:00-16:00, save, reload page → slot persists.\n\n3. Accessibility\n   • Run `@axe-core/react` automated scan on Dashboard; no violations.\n\n4. Regression Hook\n   • Include Mentor UI specs in existing GitHub Actions CI matrix; workflow fails if any spec red.\n",
+        "status": "pending",
+        "dependencies": [
+          3,
+          7
+        ],
+        "priority": "high",
+        "subtasks": []
+      },
+      {
+        "id": 19,
+        "title": "Mentee-Facing Dashboard, Discovery & Booking UI",
+        "description": "Build the full Next.js UI/UX surface for mentees—including mentor discovery, AI match recommendations, meeting booking with agenda input, upcoming-session tracking and dedicated mentee navigation.",
+        "details": "1. Routing, Auth & Layout\n   • Add top-level route group /mentee guarded by middleware (`role === 'mentee'`) that redirects non-mentees to /403.\n   • Create <MenteeLayout> with left-side nav (Dashboard, Find Mentors, Recommendations, Upcoming) and inject in `_app.tsx` for any /mentee route.\n\n2. Pages & Core Components\n   ├── /mentee/index.tsx              → MenteeDashboard\n   │     • Shows greeting, quick-stats (# mentors contacted, next meeting countdown).\n   ├── /mentee/find-mentor.tsx        → MentorDiscovery\n   │     • Search/filter panel (skills, industry, availability window) — queries `/api/mentors?skill=…`.\n   │     • <MentorCard> list with \"View Availability\" CTA.\n   ├── /mentee/recommendations.tsx    → AIMatchRecommendations\n   │     • Calls `/api/mentees/{id}/recommendations` (edge function) and displays ranked <MentorCard>s.\n   ├── /mentee/meetings/[id]/book.tsx → BookingFlow\n   │     • Pre-fetch mentor `availability` (Task-7) and render calendar (react-big-calendar + luxon TZ support).\n   │     • Step form: 1) choose slot 2) write agenda & goals (markdown supported) 3) review & confirm – POST `/api/meetings` (Task-9).\n   │     • Detect 409 conflict → surface toast; auto-refresh availability.\n   └── /mentee/upcoming.tsx           → UpcomingSessions\n         • SWR `/api/meetings?status=confirmed&mentee_id=…` – list with reschedule/cancel buttons wired to PATCH actions (Task-9).\n\n3. Reusable Elements\n   • <BookingModal>, <AgendaEditor>, <TimeZoneBadge>, <MeetingStatusTag> in `/components/mentee/`.\n   • Role-aware `<NavLink>` util shared with Task-18 but lives in `ui/core` to avoid circular dep.\n\n4. State & Data Layer\n   • Use react-query; hydrate on SSR for better Lighthouse scores.\n   • Global `MenteeContext` stores current filters & cached mentor IDs.\n   • All timestamps displayed with `luxon.setZone(userTz)`; store/submit UTC.\n\n5. Accessibility & Responsiveness\n   • Ensure keyboard navigation for calendar & form wizard.\n   • Mobile view collapses side-nav into bottom tab bar.\n\n6. Analytics & Telemetry\n   • Fire `posthog.capture('mentee_booked_meeting', {mentorId,…})` after successful booking.\n\n7. Documentation\n   • Update `/docs/architecture/frontend.md` with new route map and component hierarchy.",
+        "testStrategy": "1. Unit & Component Tests (Jest + React Testing Library)\n   • <MentorCard> renders name, skills chips; snapshot diff.\n   • BookingFlow wizard: selecting slot enables “Next”; invalid agenda disables “Confirm”.\n   • UpcomingSessions: mock two meetings → expect rows == 2 and reschedule button present when status = confirmed.\n\n2. Integration Tests (MSW)\n   • Mock 409 response from POST /api/meetings → expect error toast and slot re-fetch.\n   • Mock recommendations endpoint returns 5 items → DOM contains 5 MentorCards.\n\n3. End-to-End (Cypress, runs against dev stack)\n   a. Login as mentee demo user.\n   b. Navigate Find Mentors → apply filter \"Product\" → at least one card visible.\n   c. Open booking modal, pick slot next Monday 10:00, enter “Discuss roadmap”, confirm → success toast appears; Upcoming page shows the new meeting.\n   d. Attempt double-book same slot → receive conflict dialog.\n\n4. Accessibility Audit\n   • Run `cypress-axe` on each page, axe violations == 0.\n\n5. Visual Regression\n   • Add Storybook stories for MentorCard & BookingFlow; run Chromatic snapshot diff in CI.",
+        "status": "pending",
+        "dependencies": [
+          3,
+          7,
+          9
+        ],
+        "priority": "high",
+        "subtasks": []
+      },
+      {
+        "id": 20,
+        "title": "Cross-Port Mentor⇄Mentee End-to-End Flow Validation",
+        "description": "Implement and automate an end-to-end test suite that spins up the dual-port demo and exercises the full booking, notification and real-time update flow between Alex (mentee – :6002) and Sarah (mentor – :6001).",
+        "details": "1. Test Harness & Environment\n   • Re-use docker/demo/docker-compose.demo.yml (Task-17) and extend it with an additional “test-runner” service that mounts the repo and executes Cypress headlessly.\n   • Add a script `npm run demo:test` →\n        a. builds images if missing\n        b. `docker compose -f docker/demo/docker-compose.demo.yml up -d`\n        c. waits on http://localhost:6001 & :6002 health endpoints\n        d. launches Cypress with `--config baseUrl=http://localhost:6002` (mentee) and env var MENTOR_URL=http://localhost:6001.\n   • Seed DB with two deterministic users (id=alice-mentor, id=bob-mentee) and a clean “meetings” table.\n\n2. Test Specs (cypress/e2e/cross-port-booking.cy.ts)\n   2.1 Mentee books a slot\n       • Visit /mentee/find-mentor, search “Sarah Chen”, click “Book”.\n       • Choose tomorrow 10:00, agenda text “Portfolio review”, click Confirm.\n       • Assert POST /api/meetings returns 201 and UI navigates to confirmation page.\n   2.2 Mentor receives real-time request\n       • In a second browser (mentor context; use Cypress multi-domain API) visit http://localhost:6001/mentor.\n       • Subscribe to `meetings` Supabase channel; expect a row with status “pending” to render within 1 s.\n   2.3 Mentor accepts\n       • Click Accept → PATCH /api/meetings/{id}?action=accept 200.\n       • Assert toast “Meeting confirmed” and row removed.\n   2.4 Mentee sees update & notifications\n       • Switch back to mentee browser; expect Supabase subscription to update meeting card to “confirmed” without reload.\n       • Validate in-app bell badge increments and NotificationService mock captured 1 email + 1 SMS payload.\n   2.5 Data consistency\n       • Query `/api/meetings/{id}` from both ports and compare JSON.stringify() equality.\n\n3. Tooling & Utilities\n   • Use Cypress’ `cy.session()` to speed up auth; login via Supabase REST (`/auth/v1/token?grant_type=password`).\n   • Provide helpers `/cypress/support/dualPort.ts` to switch domains.\n   • Stub external email/SMS using MSW listeners so CI remains offline.\n\n4. CI Integration\n   • Add `cross-port-e2e` job to GitHub Actions matrix that runs `npm run demo:test` and uploads Cypress video + screenshots artefacts.\n   • Fail build if any spec fails or if total test time > 120 s (performance guard).",
+        "testStrategy": "1. Local Run\n   a. `make demo` then `npm run demo:test` → all Cypress specs green.\n   b. Observe mentor container logs show Supabase subscription \"received: INSERT meetings\" within 1 s.\n2. Automated Assertions\n   • All network calls above return expected HTTP status (200/201).\n   • Mentor dashboard displays new booking in ≤1 s (real-time SLA).\n   • Notification mocks record exactly 2 events (email, SMS) with correct meeting_id.\n   • GET /api/meetings/{id} from both ports returns identical JSON (deepEqual).\n3. Regression Guard\n   • GitHub Action `cross-port-e2e` must pass on every PR.\n   • Coverage badge for Cypress component tests ≥70 %.",
+        "status": "pending",
+        "dependencies": [
+          9,
+          10,
+          17,
+          18,
+          19
+        ],
+        "priority": "high",
+        "subtasks": []
+      },
+      {
+        "id": 21,
+        "title": "Demo Video Script & Recording Setup",
+        "description": "Write a polished demo narrative and configure the screen-capture tooling so a presenter can seamlessly record mentor (port 6001) and mentee (port 6002) flows that cover discovery, availability management and cross-platform booking, showcasing ≥85 % of delivered features.",
+        "details": "1. Deliverables\n   • docs/demo-script.md – minute-by-minute screenplay including speaker notes, browser URL cues and expected UI states.\n   • obs/demo.json – exported OBS Studio Scene Collection with pre-wired sources.\n   • scripts/demo-env.sh – helper to spin up the dual-port stack, seed demo data and open the correct Chrome profiles.\n   • README section “Recording the Demo” (camera/mic checklist, keyboard shortcuts, troubleshooting).\n\n2. Script Structure\n   a. Intro (0:00-0:30) – Project value prop, personas (Alex Thompson – mentee; Sarah Chen – mentor).\n   b. Mentee Discovery (0:30-2:00)\n      • Switch to Chrome-Alex (http://localhost:6002/mentee/find-mentor).\n      • Filter by tag “Product-Market Fit”, show elastic-powered results (Task 5 data).\n      • Click into Sarah’s profile; highlight skill chips.\n   c. Mentor Availability Management (2:00-3:00)\n      • OBS Scene: Chrome-Sarah (http://localhost:6001/mentor/availability).\n      • Demonstrate RRULE editor, save and see toast confirm.\n   d. Cross-Platform Booking (3:00-4:30)\n      • Back to Chrome-Alex → pick slot, add agenda, submit.\n      • Split-screen scene (Alex left, Sarah right). Show Sarah’s dashboard auto-refresh with new request, accept.\n   e. Confirmation & Wrap-Up (4:30-5:00) – show Upcoming Sessions on Alex side, recap KPI overlay.\n\n3. Recording Environment\n   • OBS 29.1, 1920×1080 @30 fps, CBR 6 Mbps.\n   • Scenes:\n       1) Speaker + Alex (Picture-in-Picture).\n       2) Speaker + Sarah.\n       3) Split-Screen (Alex|Sarah) using OBS ‘Multiview’.\n       4) Title slide & outro.\n   • Sources: Window-capture (Chrome-Alex profile), Window-capture (Chrome-Sarah profile), Video Capture Device (web-cam), Audio Input (USB mic, noise suppression filter).\n   • Hotkeys mapped in OBS → F5 Start/Stop, F6 Scene-Next.\n\n4. Environment Prep Script (scripts/demo-env.sh)\n   #!/usr/bin/env bash\n   npm run demo:up            # wraps docker compose from Task-17\n   npm run demo:seed          # seeds mentor/mentee users & sample availability\n   open -na \"Google Chrome\" --args --profile-directory=\"Alex\"   http://localhost:6002\n   open -na \"Google Chrome\" --args --profile-directory=\"Sarah\" http://localhost:6001\n\n5. Quality Considerations\n   • Use browser extensions to hide bookmarks/URL bar clutter.\n   • Increase OS cursor size & enable highlight ring for clarity.\n   • Pre-warm Next.js pages (curl health endpoints) to avoid compile flashes.\n   • Maintain ≤5 min final length per executive guidance.\n\n6. Storage & Distribution\n   • Save raw .mkv in ./demo_recordings/raw, export final .mp4 (H.264, AAC).\n   • Upload to shared Drive + add link in README.\n",
+        "testStrategy": "1. Dry-Run Verification\n   a. Execute scripts/demo-env.sh; confirm both containers log “compiled successfully”.\n   b. Follow demo-script.md step-by-step without recording; no 404s, no unstyled content flashes.\n\n2. 120-Second Test Recording\n   • Record first two scenes, stop, watch playback – verify audio levels (peak −12 dB), webcam framing and split-screen layout.\n   • Check text legibility at 1080p when viewed on 13″ laptop.\n\n3. Feature Coverage Checklist\n   • Maintain a 20-item checklist mapped to requirement matrix; tick items during rehearsal – target ≥17 items (85 %).\n\n4. Peer Review\n   • Share script + test clip with PM & Tech Lead; gather feedback, iterate until ‘accept’ in PR comments.\n\n5. Final Acceptance\n   • Record full run-through ≤2 takes, lint video (ffprobe – no dropped frames), upload and confirm shareable link works.\n",
+        "status": "pending",
+        "dependencies": [
+          9,
+          17,
+          18,
+          19
+        ],
+        "priority": "medium",
+        "subtasks": []
+      },
+      {
+        "id": 22,
+        "title": "Implement Meeting Location Selection in Booking Flow",
+        "description": "Add location handling to the booking experience, including UI dropdown, database fields, API contract changes and demo seed data.",
+        "details": "1. Database & Migrations (supabase/migrations/YYYYMMDD_location.sql)\n   • ALTER TABLE meetings ADD COLUMN location text NOT NULL DEFAULT 'online';\n   • ALTER TABLE meetings ADD COLUMN custom_location text;  -- nullable, only used when location = 'custom'\n   • Add CHECK (location IN ('online','office','custom'));\n   • RLS: inherit existing select/insert/update policies; ensure only meeting owner/mentor can view custom_location.\n\n2. Type & Model Updates\n   • Extend /types/Meeting.ts:\n     export type MeetingLocation = 'online' | 'office' | 'custom';\n     interface Meeting { … location: MeetingLocation; customLocation?: string; }\n\n3. Booking API\n   • POST /api/meetings\n     – Accept new body props { location, customLocation }.\n     – Validation: when location==='custom' require customLocation>=5 chars, else ignore.\n     – Persist via Prisma/Supabase client and return in payload.\n   • GET /api/meetings returns the two fields.\n   • PATCH flow (Task-9) supports updating location if meeting status==='pending'.\n\n4. Front-End Changes (mentee portal)\n   • In BookingForm component insert a <Select> with three options: \n       a. Online – \"A Google Meet link will be generated on confirmation\"\n       b. Capital Factory – \"701 Brazos St, Austin, TX 78701\"\n       c. Custom Location – reveals <Input placeholder=\"Coffee shop or address\"> when chosen.\n   • Persist selection with react-hook-form and call POST endpoint.\n   • Display chosen location in BookingConfirmation, MentorDashboard (Task-18), calendar invite (Task-7 ICS generator – add LOCATION property).\n\n5. Google Meet Stub\n   • Re-use existing ICS generator; when location==='online' include meeting.google_meet_url in description (generation handled elsewhere – no scope creep).\n\n6. Demo Seed / Mock Data\n   • Update seed script (Task-3) to randomly assign locations (~60 % online, 30 % office, 10 % custom with realistic Austin cafés).\n   • Add mockLocations.json with at least 10 sample addresses.\n\n7. Docs\n   • docs/api/meetings.md – new request/response examples.\n   • CHANGELOG.md entry.\n",
+        "testStrategy": "1. Migration\n   • Run npm run migrate → no errors; psql \\d meetings shows new columns and check constraint.\n2. Unit & Integration\n   • Jest: POST /api/meetings with {location:'online'} returns 201 and payload.location==='online'.\n   • Jest: POST with {location:'custom', customLocation:''} returns 400.\n   • Jest: PATCH changing location from office→custom works when status=pending, returns 409 when status=confirmed.\n3. Front-End Component Tests (React-Testing-Library)\n   • BookingForm renders Custom Location input only when option selected.\n   • Submitting form triggers fetch with correct JSON body.\n4. E2E (Cypress – extend Task 20 suite)\n   • Book a meeting selecting each of the three options; assert confirmation page shows correct address or \"Google Meet\".\n   • Mentor dashboard displays the same value.\n5. Seed Verification\n   • After `supabase db seed`, query COUNT(*) GROUP BY location returns >0 rows for each category.\n6. Calendar Invite\n   • Generate ICS for an online meeting; parse file and assert it contains \"LOCATION:Google Meet\" line.",
+        "status": "pending",
+        "dependencies": [
+          3,
+          7,
+          9
+        ],
+        "priority": "high",
+        "subtasks": []
+      },
+      {
+        "id": 23,
+        "title": "Add Configurable Buffer Time Between Mentor Meetings",
+        "description": "Let mentors specify a 0/5/10/15-minute buffer between consecutive meetings and extend the scheduling engine so that booking and slot generation respect the chosen buffer.",
+        "details": "1. Database & Migrations (supabase/migrations/YYYYMMDD_buffer_time.sql)\n   • ALTER TABLE mentors ADD COLUMN buffer_minutes smallint NOT NULL DEFAULT 0 CHECK (buffer_minutes IN (0,5,10,15));\n   • RLS: inherit existing policies on mentors; mentors may update their own buffer_minutes.\n\n2. Type & Model Updates\n   • /types/Mentor.ts → add bufferMinutes:number.\n   • /types/BookingRequest.ts → no change; buffer is enforced server-side.\n\n3. Settings API\n   • GET /api/mentor/settings  → { …, bufferMinutes }\n   • PATCH /api/mentor/settings { bufferMinutes:number } (validate ∈ [0,5,10,15]).\n   • Reuse Auth middleware; return 400 on invalid value.\n\n4. Scheduling Engine Enhancement (extends Task-7 logic)\n   • When checking for conflicts, add predicate:\n     `WHERE (new_start   < existing_end  + interval 'buffer' AND\n             new_start   >= existing_start) OR\n            (new_end + interval 'buffer' > existing_start AND\n             new_end   <= existing_end)`\n     where interval 'buffer' = mentor.buffer_minutes MINUTE.\n   • Slot generator trims the last N minutes of a slot window so that the buffer after the final meeting is preserved.\n   • Surface reason code BUFFER_CONFLICT so UI can show “Mentor needs X min break”.\n\n5. Mentor Dashboard UI (Task-18 extension)\n   • Add /mentor/settings page with a RadioGroup (0,5,10,15).\n   • Optimistic PATCH; toast “Saved”.\n\n6. Seed / Mock Data\n   • Update scripts/seed/mentors.ts → random bufferMinutes (0|5|10|15).\n   • Ensure demo accounts Alex & Sarah: Sarah has 10-minute buffer for Task-20 flow.\n\n7. Documentation\n   • docs/buffer-time.md – rationale, SQL examples, API contract, screenshots.\n",
+        "testStrategy": "1. Migration Test\n   • npm run migrate → success; psql \\d mentors shows buffer_minutes with CHECK.\n\n2. Unit Tests (Jest)\n   a. PATCH /api/mentor/settings with 7 → 400.\n   b. Meeting at 10:00-10:30, mentor buffer 10:\n      • POST booking 10:30-11:00 → 409 BUFFER_CONFLICT.\n      • PATCH bufferMinutes 0 then re-POST → 201.\n   c. Slot generator given window 09:00-12:00 with existing meeting 10:00-10:30 & buffer 15 returns available slot starting ≥10:45.\n\n3. Integration / Cypress\n   • Login as mentor → /mentor/settings page loads current buffer selection.\n   • Change to 5 minutes → toast success, subsequent GET reflects 5.\n   • Book via mentee flow (Task-19) exactly 5 minutes after another meeting → allowed; 4 minutes → blocked with UI error.\n\n4. End-to-End Smoke (extends Task-20)\n   • CI workflow runs `npm run demo:test`; asserts that Sarah (10-min buffer) cannot be double-booked within 10 minutes.\n",
+        "status": "pending",
+        "dependencies": [
+          7,
+          18
+        ],
+        "priority": "high",
+        "subtasks": []
+      },
+      {
+        "id": 24,
+        "title": "Document Upload & Management System",
+        "description": "Enable mentees to upload key business documents and expose those files to mentors in the booking context with secure storage and metadata linking.",
+        "details": "1. Storage Layer\n   • Create Supabase Storage bucket `mentee_docs` with PUBLIC = false.\n   • Row-level security: `(auth.uid() = mentee_id) OR (auth.uid() IN (SELECT mentor_id FROM meetings WHERE meetings.mentee_id = documents.mentee_id))` – grants mentors read-only access to their mentees’ docs.\n\n2. Database Schema (supabase/migrations/YYYYMMDD_documents.sql)\n   ```sql\n   CREATE TYPE doc_category AS ENUM ('pitch_deck','business_plan','financials','other');\n   CREATE TABLE documents (\n       id               uuid PRIMARY KEY DEFAULT gen_random_uuid(),\n       mentee_id        uuid REFERENCES profiles(id) ON DELETE CASCADE,\n       category         doc_category NOT NULL,\n       file_name        text         NOT NULL,\n       file_size_bytes  integer      NOT NULL CHECK (file_size_bytes <= 25*1024*1024),\n       storage_path     text         UNIQUE NOT NULL,\n       uploaded_at      timestamptz  NOT NULL DEFAULT now()\n   );\n   CREATE INDEX ON documents (mentee_id);\n   ```\n\n3. API Endpoints (Next.js /pages/api)\n   • POST   `/api/mentee/documents` – returns signed upload URL + storage_path; validates category & size header.\n   • GET    `/api/mentee/documents` – list current user’s docs (uses RLS).\n   • DELETE `/api/mentee/documents/[id]` – removes row + storage object.\n   • GET    `/api/bookings/[id]/documents` – mentor-side read of mentee docs; checks mentor ↔ booking relationship.\n\n4. Front-End Components\n   • `<DocumentUploader>` (mentee side)\n       – Uses react-dropzone, accepts .pdf/.ppt/.pptx/.xlsx/.csv (max 25 MB, 5 files per category).\n       – On drop → POST for signed URL → `fetch` PUT to Supabase Storage → optimistic add to SWR cache.\n   • `<DocumentList>` (mentor & mentee variants)\n       – Displays file icon, name, size, category badge, and “Download” (mentor) or “Delete” (mentee).\n       – Generates time-boxed signed URL (60 min) when user clicks download.\n   • Integrations\n       – Mentee: mount `<DocumentUploader>` on /mentee/profile (or equivalent) below profile fields.\n       – Mentor: embed `<DocumentList>` in BookingDetail modal/page used in Task-18, keyed by booking_id.\n\n5. Mock/Seed Data\n   • Extend `seed.ts` to attach 1-2 sample PDFs per demo mentee (use tiny placeholder docs in `/dev-seed/docs`).\n\n6. Security & Compliance\n   • Virus scan hook: invoke ClamAV container on `ObjectCreated` webhook; quarantine & mark `documents.quarantined = true` on detection.\n   • Audit log: insert into `document_events` for uploads, deletes, and mentor downloads (future analytics).\n\n7. CI/CD\n   • Add `supabase policies verify` step.\n   • Run `npm run test:storage` in pipeline (see tests below).\n\n8. DX Notes\n   • Re-export generated types (`type Document`) via `supabase-js` for type-safety.\n   • Provide Storybook stories for both components with mocked SWR fetchers.",
+        "testStrategy": "1. Migration & Policy Tests\n   • `npm run migrate && supabase db reset` completes with new `documents` table.\n   • RLS: PostgREST request as random user to GET another mentee’s doc returns 403.\n\n2. API Unit Tests (Jest + Supertest)\n   a. POST /api/mentee/documents with invalid fileSize header (>25 MB) → 400.\n   b. DELETE removes both DB row and Storage object (mock Supabase Storage SDK).\n   c. Mentor GET /api/bookings/:id/documents where mentor is not on booking → 403.\n\n3. Component Tests (React Testing Library)\n   • <DocumentUploader>: dropping 2 PDF files shows progress bar and success state; cache contains 2 new rows.\n   • <DocumentList>: clicking Download triggers `fetch` to signed URL; expect window.open called with matching path.\n\n4. End-to-End (Cypress)\n   Scenario: login_as_mentee → upload pitch_deck.pdf → log_out → login_as_mentor_of_same_booking → navigate to booking detail → confirm file appears and downloads (HTTP 200, content-type application/pdf).\n\n5. Security Scan\n   • Inject EICAR test string into upload → ClamAV webhook sets quarantined flag; GET list hides quarantined file for mentors; mentee sees warning banner.",
+        "status": "pending",
+        "dependencies": [
+          5,
+          7
+        ],
+        "priority": "high",
+        "subtasks": []
+      },
+      {
+        "id": 25,
+        "title": "Post-Session Feedback System",
+        "description": "Implement a 5-star rating & comment workflow for completed meetings, persist feedback, update mentor/mentee reputation scores, surface history views, and seed the DB with realistic mock data.",
+        "details": "1. Database & Schema\n   • supabase/migrations/YYYYMMDD_feedback.sql\n     ```sql\n     CREATE TABLE feedback (\n         id               bigint generated by default as identity primary key,\n         meeting_id       bigint  not null references meetings(id) on delete cascade,\n         rater_id         uuid    not null references auth.users(id) on delete cascade,\n         ratee_id         uuid    not null references auth.users(id) on delete cascade,\n         rating           smallint not null check (rating between 1 and 5),\n         comment          text,\n         created_at       timestamptz default now(),\n         constraint one_feedback_per_rater unique (meeting_id, rater_id)\n     );\n     ```\n   • Policy: rater must be either mentor_id or mentee_id in the referenced meeting AND meeting.status = 'completed'.\n   • Aggregation trigger (plpgsql) `tg_update_reputation` fires AFTER INSERT/UPDATE/DELETE to maintain the following columns on `profiles` table:\n     – `avg_rating` numeric(3,2), `rating_count` integer, `reputation_score` integer (computed = round(avg_rating*20) + profile_completion_score).\n\n2. API End-points (Next.js API routes or NestJS controller)\n   • POST   /api/meetings/:id/feedback  → body { rating:1-5, comment?:string }\n   • GET    /api/feedback/history?userId=… &role=mentor|mentee\n   • GET    /api/feedback/stats/:userId → { avgRating, ratingCount, reputationScore }\n   Validation: ensure auth.uid() ≠ ratee_id; meeting is finished; rating 1-5.\n\n3. Front-end Components (shared/ui)\n   • FeedbackModal.tsx  – HeadlessUI Dialog + 5 clickable <Star> icons, textarea, submit.\n   • useFeedback.ts (React Query hooks) – `useLeaveFeedback`, `useFeedbackHistory`, `useReputationStats`.\n   • Trigger Modal: a) Auto-open when user visits meeting room after `end_time`, b) “Leave Feedback” CTA in MeetingHistoryCard.\n   • History Pages\n     – /mentor/feedback-history  (add to MentorNavBar from Task-18)\n     – /feedback/history (generic for mentee)\n     List item shows stars, snippet of comment, link to full comment.\n\n4. Reputation Badge\n   • New <ReputationBadge rating={avgRating}/> component shown in user cards (e.g., MentorMatchCard, ProfileHeader).\n\n5. Mock Data Seeder\n   • scripts/seedFeedback.ts: for each completed meeting generate 0-2 feedback rows using @faker-js/faker with weighted ratings (µ≈4.3).\n   • Hook into existing `npm run db:seed`.\n\n6. Edge Function (optional)\n   • If feedback not left within 48h, send reminder via Notification System (Task-10) and auto-close reminder when feedback submitted.\n\nSecurity & Performance Considerations\n   – RLS prevents unauthorized writes/reads.\n   – Index on (ratee_id) for fast reputation aggregation.\n   – Sanitise comments with DOMPurify server-side to prevent XSS when displayed.\n   – Pagination on history list (limit 20).\n",
+        "testStrategy": "Backend\n1. Migration Test: `npm run migrate` then `psql` confirm feedback table & trigger exist.\n2. Policy Tests (Jest + Supabase JS)\n   a. Unrelated user attempts INSERT → 403.\n   b. Mentor inserts rating before meeting completed → 403.\n3. Endpoint Integration (Supertest)\n   • POST valid feedback returns 201 & row exists.\n   • Duplicate POST returns 409.\n   • DELETE feedback (if feature later) adjusts reputation correctly.\n4. Aggregation Trigger Unit\n   • Insert 3 ratings (5,4,3) → expect avg=4.00, count=3, reputationScore updated on `profiles`.\n\nFront-end\n1. Component Unit Tests (React Testing Library)\n   • FeedbackModal renders 5 stars; clicking 3rd sets rating=3.\n   • Submitting calls POST and closes modal on 201.\n2. History Page Snapshot & Pagination – renders 20 items, scrolling fetches next page.\n3. E2E (Cypress)\n   • User finishes meeting → modal appears → submit rating 5/“Great session” → success toast shown, history page shows new row.\n   • Mentor dashboard shows updated ReputationBadge with correct average.\n\nSeeder\n• Run `npm run seed:feedback` → rows inserted equal number_of_completed_meetings ±5%.\n",
+        "status": "pending",
+        "dependencies": [
+          5,
+          9,
+          18
+        ],
+        "priority": "high",
+        "subtasks": []
+      }
+    ],
+    "metadata": {
+      "created": "2025-08-10T08:27:37.546Z",
+      "updated": "2025-08-10T22:53:30.327Z",
+      "description": "Tasks for master context"
+    }
+  }
+}

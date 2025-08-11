@@ -1,0 +1,83 @@
+# Task ID: 3
+# Title: Database Schema, Migrations & RLS
+# Status: pending
+# Dependencies: None
+# Priority: medium
+# Description: Implement Supabase PostgreSQL schema, seeds and fine-grained Row Level Security for role and reputation gating.
+# Details:
+1. Translate designed ERD into SQL inside /supabase/migrations/.
+2. Tables: users, profiles, meetings, availability, feedback, notifications, reputation_snapshots.
+3. Write RLS:
+   ```sql
+   create policy "Mentor can read own availability" on availability
+     for select using (auth.uid() = mentor_id);
+   ```
+4. Seed script pulls from mock data (task 2) via Supabase REST API.
+5. Add npm run migrate that wraps `supabase db push`.
+
+# Test Strategy:
+• Run migration in CI, expect exit 0.
+• psql test: attempt unauthorized select, expect ERROR: permission denied.
+• Seed verification query counts == expected rows.
+
+# Subtasks:
+## 1. Create initial SQL migrations based on ERD [pending]
+### Dependencies: None
+### Description: Translate the finalized ERD into version-controlled SQL files under /supabase/migrations, creating tables, relationships, constraints and enums.
+### Details:
+• Use `supabase migration new init_schema` to scaffold.
+• For each entity (users, profiles, meetings, availability, feedback, notifications, reputation_snapshots) write `CREATE TABLE` with primary keys, foreign keys, `created_at`/`updated_at` defaults (NOW()) and ON DELETE CASCADE where appropriate.
+• Add compound indexes that will be used by queries (e.g., (mentor_id, starts_at) on availability, (mentee_id, mentor_id) on meetings).
+• Introduce reputation_level enum (novice, builder, expert, guru) for snapshots.
+• Commit migration with timestamped folder name so Supabase CLI can pick it up.
+
+## 2. Add migration runner script & Supabase CLI config [pending]
+### Dependencies: 3.1
+### Description: Wire npm scripts and CI config so migrations can be executed consistently in all environments.
+### Details:
+• Add `"migrate": "supabase db push"` to package.json scripts.
+• Create `.supabase/config.toml` specifying local dev db URL and testing db URL.
+• Update README with `pnpm migrate` instructions.
+• In GitHub Actions, before backend test step, run `pnpm migrate` against ephemeral Postgres service.
+• Ensure zero-downtime by wrapping push in transaction (`--use-migra`).
+
+## 3. Implement fine-grained Row Level Security policies [pending]
+### Dependencies: 3.1
+### Description: Enable RLS on all user-facing tables and add role / reputation gating policies.
+### Details:
+• Execute `ALTER TABLE … ENABLE ROW LEVEL SECURITY;` for each table.
+• Create policies, e.g.:
+  ```sql
+  create policy "Mentor can read own availability" on availability for select
+    using (auth.role() = 'authenticated' AND auth.uid() = mentor_id);
+  create policy "Mentee can view mentor profiles by reputation" on profiles for select using (
+      auth.jwt() ->> 'app_metadata' ->> 'role' = 'mentee' AND reputation >= 50);
+  ```
+• Include insert/update policies with checks on ownership and staff role (`auth.jwt() ->> 'app_metadata' ->> 'role' = 'staff'`).
+• Add public replication role for `notifications` via replication publication.
+• Store policies in a dedicated migration file `rls_policies.sql` following 2-digit ordering so it runs after 3.1.
+
+## 4. Build seed script that ingests mock data via Supabase REST [pending]
+### Dependencies: 3.1, 3.2
+### Description: Populate database with deterministic mock records produced by Task 2 using service-role key to bypass RLS where needed.
+### Details:
+• Create `/scripts/seedSupabase.ts` using `@supabase/supabase-js` with `SUPABASE_SERVICE_ROLE_KEY`.
+• Fetch mock JSON from Task 2’s output directory or HTTP endpoint.
+• Insert in dependency order: users → profiles → availability → meetings → feedback → notifications → reputation_snapshots.
+• Use `upsert` with `onConflict` to make script idempotent.
+• Add npm script `"seed:supabase": "ts-node scripts/seedSupabase.ts"`.
+• Document run order: `pnpm migrate && pnpm seed:supabase`.
+
+## 5. Integrate RLS & migration tests into CI pipeline [pending]
+### Dependencies: 3.2, 3.3, 3.4
+### Description: Ensure schema, migrations, seeds and security rules are automatically verified on every pull request.
+### Details:
+• Extend GitHub Actions workflow:
+  1. Spin up Supabase DB service (docker-compose) with anon + service keys.
+  2. `pnpm migrate`.
+  3. `pnpm seed:supabase`.
+  4. Run jest suite including RLS negative/positive cases.
+• Add badge to README indicating migration health status.
+• Fail build if any unauthorized access succeeds or row counts differ.
+• Cache Supabase CLI to speed up pipeline.
+

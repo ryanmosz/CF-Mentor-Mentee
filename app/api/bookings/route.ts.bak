@@ -1,0 +1,381 @@
+// Booking Management API
+import { NextRequest, NextResponse } from 'next/server'
+import { z } from 'zod'
+import { authenticateRequest } from '@/lib/auth'
+import { validateInput } from '@/lib/utils/validation'
+import { createErrorResponse, createSuccessResponse } from '@/lib/utils/responses'
+import { ErrorCodes } from '@/lib/utils/errors'
+import { SchedulingEngine } from '@/lib/scheduling'
+import { mockCalendar } from '@/lib/mocks/calendar'
+import { mockUsers } from '@/lib/mocks/users'
+
+// In-memory booking store (in production, this would be a database)
+const bookingStore = new Map<string, any>()
+
+const createBookingSchema = z.object({
+  mentorId: z.string(),
+  menteeId: z.string(),
+  startTime: z.string().datetime(),
+  endTime: z.string().datetime(),
+  agenda: z.string().min(10).max(500).optional(),
+  meetingType: z.string(),
+  timezone: z.string().optional(),
+  location: z.object({
+    type: z.enum(['zoom', 'google_meet', 'phone', 'in_person']),
+    details: z.string().optional()
+  }).optional(),
+  isRecurring: z.boolean().optional(),
+  recurrenceRule: z.string().optional(),
+  reminders: z.array(z.object({
+    type: z.enum(['email', 'sms', 'push']),
+    minutesBefore: z.number().min(5).max(10080) // 5 minutes to 1 week
+  })).optional()
+})
+
+const updateBookingSchema = z.object({
+  startTime: z.string().datetime().optional(),
+  endTime: z.string().datetime().optional(),
+  agenda: z.string().min(10).max(500).optional(),
+  location: z.object({
+    type: z.enum(['zoom', 'google_meet', 'phone', 'in_person']),
+    details: z.string().optional()
+  }).optional(),
+  status: z.enum(['confirmed', 'cancelled', 'completed', 'no_show']).optional()
+})
+
+/**
+ * GET /api/bookings
+ * Get user's bookings with filtering and pagination
+ */
+export async function GET(request: NextRequest) {
+  try {
+    const authResult = await authenticateRequest(request)
+    if (!authResult.success || !authResult.user) {
+      return createErrorResponse(ErrorCodes.UNAUTHORIZED, 'Authentication required', 401)
+    }
+
+    const { searchParams } = new URL(request.url)
+    const status = searchParams.get('status') // confirmed, cancelled, completed, pending
+    const startDate = searchParams.get('startDate')
+    const endDate = searchParams.get('endDate')
+    const role = searchParams.get('role') // mentor, mentee, both
+    const page = parseInt(searchParams.get('page') || '1')
+    const limit = parseInt(searchParams.get('limit') || '20')
+
+    // Get user's bookings from store
+    const userBookings = Array.from(bookingStore.values()).filter(booking => {
+      const isParticipant = booking.mentorId === authResult.user.id || 
+                           booking.menteeId === authResult.user.id
+      
+      if (!isParticipant) return false
+
+      // Role filter
+      if (role === 'mentor' && booking.mentorId !== authResult.user.id) return false
+      if (role === 'mentee' && booking.menteeId !== authResult.user.id) return false
+
+      // Status filter
+      if (status && booking.status !== status) return false
+
+      // Date range filter
+      if (startDate) {
+        const start = new Date(startDate)
+        if (new Date(booking.startTime) < start) return false
+      }
+      if (endDate) {
+        const end = new Date(endDate)
+        if (new Date(booking.startTime) > end) return false
+      }
+
+      return true
+    })
+
+    // Sort by start time
+    userBookings.sort((a, b) => new Date(a.startTime).getTime() - new Date(b.startTime).getTime())
+
+    // Pagination
+    const total = userBookings.length
+    const totalPages = Math.ceil(total / limit)
+    const offset = (page - 1) * limit
+    const paginatedBookings = userBookings.slice(offset, offset + limit)
+
+    // Enrich with participant details
+    const enrichedBookings = paginatedBookings.map(booking => {
+      const mentor = mockUsers.getUserById(booking.mentorId)
+      const mentee = mockUsers.getUserById(booking.menteeId)
+      
+      return {
+        ...booking,
+        mentor: mentor ? {
+          id: mentor.id,
+          name: mentor.name,
+          email: mentor.email,
+          profileImageUrl: mentor.profileImageUrl
+        } : null,
+        mentee: mentee ? {
+          id: mentee.id,
+          name: mentee.name,
+          email: mentee.email,
+          profileImageUrl: mentee.profileImageUrl
+        } : null
+      }
+    })
+
+    return createSuccessResponse({
+      bookings: enrichedBookings,
+      meta: {
+        pagination: {
+          page,
+          limit,
+          total,
+          totalPages
+        },
+        filters: {
+          status,
+          startDate,
+          endDate,
+          role
+        }
+      }
+    })
+
+  } catch (error) {
+    console.error('Error fetching bookings:', error)
+    return createErrorResponse(
+      ErrorCodes.INTERNAL_ERROR,
+      'Failed to fetch bookings',
+      500
+    )
+  }
+}
+
+/**
+ * POST /api/bookings
+ * Create a new booking with conflict detection
+ */
+export async function POST(request: NextRequest) {
+  try {
+    const authResult = await authenticateRequest(request)
+    if (!authResult.success || !authResult.user) {
+      return createErrorResponse(ErrorCodes.UNAUTHORIZED, 'Authentication required', 401)
+    }
+
+    const body = await request.json()
+    const validatedData = validateInput(createBookingSchema, body)
+    
+    if (!validatedData.success) {
+      return createErrorResponse(
+        ErrorCodes.INVALID_INPUT,
+        'Invalid booking data',
+        400,
+        validatedData.errors
+      )
+    }
+
+    const bookingData = validatedData.data
+    const startTime = new Date(bookingData.startTime)
+    const endTime = new Date(bookingData.endTime)
+
+    // Validate time range
+    if (startTime >= endTime) {
+      return createErrorResponse(
+        ErrorCodes.INVALID_INPUT,
+        'Start time must be before end time',
+        400
+      )
+    }
+
+    // Validate meeting duration (minimum 15 minutes, maximum 4 hours)
+    const duration = (endTime.getTime() - startTime.getTime()) / (1000 * 60)
+    if (duration < 15 || duration > 240) {
+      return createErrorResponse(
+        ErrorCodes.INVALID_INPUT,
+        'Meeting duration must be between 15 minutes and 4 hours',
+        400
+      )
+    }
+
+    // Verify participants exist and have appropriate roles
+    const mentor = mockUsers.getUserById(bookingData.mentorId)
+    const mentee = mockUsers.getUserById(bookingData.menteeId)
+
+    if (!mentor || mentor.role !== 'mentor') {
+      return createErrorResponse(ErrorCodes.USER_NOT_FOUND, 'Invalid mentor', 400)
+    }
+
+    if (!mentee || mentee.role !== 'mentee') {
+      return createErrorResponse(ErrorCodes.USER_NOT_FOUND, 'Invalid mentee', 400)
+    }
+
+    // Ensure user is one of the participants or an admin
+    const isParticipant = authResult.user.id === bookingData.mentorId || 
+                         authResult.user.id === bookingData.menteeId
+    const isAdmin = authResult.user.role === 'admin'
+
+    if (!isParticipant && !isAdmin) {
+      return createErrorResponse(
+        ErrorCodes.PERMISSION_DENIED,
+        'You can only create bookings for yourself',
+        403
+      )
+    }
+
+    // Create booking using scheduling engine
+    const bookingResult = await SchedulingEngine.createBooking({
+      mentorId: bookingData.mentorId,
+      menteeId: bookingData.menteeId,
+      startTime,
+      endTime,
+      duration,
+      agenda: bookingData.agenda,
+      meetingType: bookingData.meetingType,
+      timezone: bookingData.timezone || mentor.timezone
+    })
+
+    if (!bookingResult.success) {
+      return createErrorResponse(
+        ErrorCodes.BOOKING_CONFLICT,
+        bookingResult.error || 'Failed to create booking',
+        409,
+        bookingResult.conflicts
+      )
+    }
+
+    // Generate booking ID and save
+    const bookingId = `booking-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`
+    const booking = {
+      id: bookingId,
+      ...bookingData,
+      status: 'confirmed',
+      createdBy: authResult.user.id,
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+      location: bookingData.location || {
+        type: 'zoom',
+        details: `https://zoom.us/j/${Math.random().toString().substr(2, 10)}`
+      },
+      reminders: bookingData.reminders || [
+        { type: 'email', minutesBefore: 1440 }, // 24 hours
+        { type: 'email', minutesBefore: 60 }    // 1 hour
+      ]
+    }
+
+    bookingStore.set(bookingId, booking)
+
+    // In production, would send calendar invites and notifications here
+    console.log(`Would send calendar invite for booking ${bookingId}`)
+
+    return createSuccessResponse({
+      booking,
+      message: 'Booking created successfully'
+    }, 201)
+
+  } catch (error) {
+    console.error('Error creating booking:', error)
+    return createErrorResponse(
+      ErrorCodes.INTERNAL_ERROR,
+      'Failed to create booking',
+      500
+    )
+  }
+}
+
+/**
+ * POST /api/bookings/bulk
+ * Create multiple bookings (for recurring meetings)
+ */
+export async function POST_BULK(request: NextRequest) {
+  try {
+    const authResult = await authenticateRequest(request)
+    if (!authResult.success || !authResult.user) {
+      return createErrorResponse(ErrorCodes.UNAUTHORIZED, 'Authentication required', 401)
+    }
+
+    const body = await request.json()
+    const schema = z.object({
+      template: createBookingSchema.omit({ startTime: true, endTime: true }),
+      occurrences: z.array(z.object({
+        startTime: z.string().datetime(),
+        endTime: z.string().datetime()
+      })).max(20) // Limit to 20 bookings at once
+    })
+
+    const validatedData = validateInput(schema, body)
+    if (!validatedData.success) {
+      return createErrorResponse(
+        ErrorCodes.INVALID_INPUT,
+        'Invalid bulk booking data',
+        400,
+        validatedData.errors
+      )
+    }
+
+    const { template, occurrences } = validatedData.data
+    const results = []
+    const errors = []
+
+    for (const occurrence of occurrences) {
+      try {
+        const bookingData = {
+          ...template,
+          startTime: occurrence.startTime,
+          endTime: occurrence.endTime
+        }
+
+        const bookingResult = await SchedulingEngine.createBooking({
+          mentorId: bookingData.mentorId,
+          menteeId: bookingData.menteeId,
+          startTime: new Date(occurrence.startTime),
+          endTime: new Date(occurrence.endTime),
+          duration: (new Date(occurrence.endTime).getTime() - new Date(occurrence.startTime).getTime()) / (1000 * 60),
+          agenda: bookingData.agenda,
+          meetingType: bookingData.meetingType,
+          timezone: bookingData.timezone || 'America/Chicago'
+        })
+
+        if (bookingResult.success) {
+          const bookingId = `booking-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`
+          const booking = {
+            id: bookingId,
+            ...bookingData,
+            status: 'confirmed',
+            createdBy: authResult.user.id,
+            createdAt: new Date().toISOString(),
+            updatedAt: new Date().toISOString()
+          }
+          
+          bookingStore.set(bookingId, booking)
+          results.push(booking)
+        } else {
+          errors.push({
+            occurrence,
+            error: bookingResult.error,
+            conflicts: bookingResult.conflicts
+          })
+        }
+      } catch (error) {
+        errors.push({
+          occurrence,
+          error: `Failed to process: ${error.message}`
+        })
+      }
+    }
+
+    return createSuccessResponse({
+      created: results,
+      errors,
+      summary: {
+        total: occurrences.length,
+        successful: results.length,
+        failed: errors.length
+      }
+    })
+
+  } catch (error) {
+    console.error('Error creating bulk bookings:', error)
+    return createErrorResponse(
+      ErrorCodes.INTERNAL_ERROR,
+      'Failed to create bulk bookings',
+      500
+    )
+  }
+}

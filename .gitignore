@@ -92,3 +92,20 @@ temp/
 # Supabase
 **/supabase/.branches
 **/supabase/.temp
+
+dev-debug.log
+# Environment variables
+.idea
+.vscode
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.sw?
+# OS specific
+
+# Task files
+# tasks.json
+# tasks/ 
+.env
+.env.local

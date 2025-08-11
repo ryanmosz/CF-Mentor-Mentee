@@ -1,0 +1,105 @@
+# Capital Factory POC - DEMO Configuration with Dual Ports
+# Port 6001: Mentor Experience (Sarah Chen)
+# Port 6002: Mentee Experience (Alex Thompson)
+
+version: '3.8'
+
+services:
+  # Mentor View - Sarah Chen Experience
+  mentor-app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    ports:
+      - "6001:6001"
+    volumes:
+      # Hot reload support - mount source code
+      - .:/app
+      - /app/node_modules
+      - /app/.next
+    env_file:
+      - .env.local
+    environment:
+      - NODE_ENV=development
+      - PORT=6001
+      - NEXT_TELEMETRY_DISABLED=1
+      # Demo-specific environment variables
+      - DEMO_MODE=true
+      - USER_ROLE=mentor
+      - USER_ID=550e8400-e29b-41d4-a716-446655440001
+      - USER_EMAIL=sarah.chen@techstartup.com
+      - USER_NAME=Sarah Chen
+      - USER_TITLE=VP Engineering
+      - USER_COMPANY=TechStartup Inc
+      # Mock API keys for development
+      - OPENAI_API_KEY=mock-openai-key-development
+      - AIRTABLE_API_KEY=mock-airtable-key-development
+      - NEXTAUTH_SECRET=development-secret-key-capital-factory
+    networks:
+      - capital-factory-network
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "node", "-e", "require('http').get('http://localhost:6001/api/health', {timeout: 3000}, (res) => process.exit(res.statusCode === 200 ? 0 : 1)).on('error', () => process.exit(1))"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 40s
+
+  # Mentee View - Alex Thompson Experience  
+  mentee-app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    ports:
+      - "6002:6001"  # Internal port 6001, external port 6002
+    volumes:
+      # Hot reload support - mount source code
+      - .:/app
+      - /app/node_modules
+      - /app/.next
+    env_file:
+      - .env.local
+    environment:
+      - NODE_ENV=development
+      - PORT=6001  # Internal port stays 6001
+      - NEXT_TELEMETRY_DISABLED=1
+      # Demo-specific environment variables
+      - DEMO_MODE=true
+      - USER_ROLE=mentee
+      - USER_ID=550e8400-e29b-41d4-a716-446655440004
+      - USER_EMAIL=alex.thompson@edutech.com
+      - USER_NAME=Alex Thompson
+      - USER_TITLE=CEO
+      - USER_COMPANY=EduTech Solutions
+      # Mock API keys for development
+      - OPENAI_API_KEY=mock-openai-key-development
+      - AIRTABLE_API_KEY=mock-airtable-key-development
+      - NEXTAUTH_SECRET=development-secret-key-capital-factory
+    networks:
+      - capital-factory-network
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "node", "-e", "require('http').get('http://localhost:6001/api/health', {timeout: 3000}, (res) => process.exit(res.statusCode === 200 ? 0 : 1)).on('error', () => process.exit(1))"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 40s
+
+  # Optional: Redis for caching (shared between both apps)
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
+    networks:
+      - capital-factory-network
+    restart: unless-stopped
+    profiles:
+      - with-redis
+
+networks:
+  capital-factory-network:
+    driver: bridge
+
+volumes:
+  node_modules:
+  next_cache:

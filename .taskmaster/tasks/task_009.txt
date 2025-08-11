@@ -1,0 +1,80 @@
+# Task ID: 9
+# Title: Booking Lifecycle & Meeting Workflows
+# Status: pending
+# Dependencies: None
+# Priority: medium
+# Description: Complete flow from request to post-meeting feedback including reschedule, cancel and context sharing.
+# Details:
+1. Tables: meetings, meeting_context.
+2. PATCH /api/meetings/{id}?action=reschedule/cancel.
+3. Context document upload to Supabase Storage.
+4. After meeting end_time +15m trigger edge function to auto-collect passive feedback (parse chat duration etc.).
+
+# Test Strategy:
+• Integration test happy path: request→confirm→complete.
+• Reschedule within 24h returns 200 else 400.
+• File upload test to storage returns signed URL.
+
+# Subtasks:
+## 1. Establish Meetings Data Layer & RLS [pending]
+### Dependencies: None
+### Description: Create typed data access layer for meetings and meeting_context tables and enforce row-level security required for the booking lifecycle.
+### Details:
+• Add TypeScript types (interfaces) for Meeting, MeetingContext in /types/.
+• Generate Supabase client code using `supabase gen types typescript` so strongly-typed queries can be written.
+• Write helper repository in /lib/db/meetings.ts exposing CRUD: createRequest(), updateStatus(), attachContext(), getById().
+• Author RLS policies in a new migration file so that:
+  – Mentors & mentees involved in a meeting can select/update their own rows.
+  – Only system role = ‘system’ can set status = ‘completed’ or ‘cancelled’. 
+• Add database trigger that automatically sets status = ‘completed’ when NOW() > end_time if not already cancelled.
+• Commit migration and repository code; ensure `npm run migrate` applies cleanly.
+
+## 2. REST API for Booking, Reschedule & Cancel [pending]
+### Dependencies: 9.1
+### Description: Expose Next.js API routes to create a meeting request and to PATCH an existing meeting with reschedule or cancel actions, applying business rules.
+### Details:
+• /pages/api/meetings/index.ts
+  – POST validates body (mentor_id, mentee_id, start_time, end_time, topic).
+  – Calls createRequest(); returns created row.
+• /pages/api/meetings/[id].ts
+  – PATCH reads query param `action` (reschedule | cancel).
+  – Reschedule business rule: `new_start_time` must be within ±24h of original; otherwise respond 400.
+  – Cancel simply sets status = ‘cancelled’ and records cancelled_by.
+  – Common: verifies current user belongs to meeting.
+• Use Zod for request schema validation.
+• Emit `realtime.broadcast('meetings:update')` for Task-10 notification hook.
+
+## 3. Context Document Upload Service [pending]
+### Dependencies: 9.1
+### Description: Allow mentors/mentees to attach supporting documents to a meeting, store in Supabase Storage, and persist metadata in meeting_context.
+### Details:
+• Create bucket `meeting-context` with privacy = private.
+• Front-end hook useContextUpload() wraps `supabase.storage.from('meeting-context').upload()`.
+• After upload, call repo.attachContext(meeting_id, {path, uploaded_by, mime_type, size}).
+• Generate signed URL valid 48h and return to client.
+• Implement DELETE route to remove context file when meeting is cancelled (listen to cancel action in API via queue).
+
+## 4. Edge Function for Passive Post-Meeting Feedback [pending]
+### Dependencies: 9.1
+### Description: Deploy Supabase Edge Function triggered 15 minutes after meeting end to gather passive metrics (chat length, duration, no-shows) and write to feedback table.
+### Details:
+• Create `post_meeting_feedback` function in /supabase/functions/.
+• Scheduler: add `supabase functions deploy post_meeting_feedback --schedule "*/15 * * * *"` so it runs every 15 min.
+• Logic:
+  1. Select meetings where status='confirmed' AND end_time < now()-15min AND feedback_collected=false.
+  2. For each, call MockCalendarService (Task-2) to pull actual meeting duration & attendance.
+  3. Insert row into feedback table with metrics; mark meeting.feedback_collected=true.
+• Handle rate limits with batch size 20.
+• Log to Supabase logs channel for observability.
+
+## 5. Frontend Booking & Management Workflows [pending]
+### Dependencies: 9.2, 9.3, 9.4
+### Description: Build React pages and hooks that let users request, manage, and review meetings end-to-end, wiring up APIs, storage, and edge-function outputs.
+### Details:
+• /pages/meetings/new.tsx: Booking wizard uses ProfileCard & MatchCard to pick mentor, date-time, topic, then POST to /api/meetings.
+• /pages/meetings/[id]/manage.tsx: Display meeting details with buttons Reschedule, Cancel. Use PATCH endpoints and show toast via NotificationSystem (Task-10).
+• Context tab with drag-and-drop uploader calling useContextUpload(); list existing documents via signed URLs.
+• After status='completed', UI fetches passive feedback (feedback table) and renders summary component.
+• Build React Query hooks useMeetings(), useManageMeeting() for cache updates.
+• Ensure RBAC at component level via Auth middleware (Task-4).
+

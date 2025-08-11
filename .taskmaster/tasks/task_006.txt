@@ -1,0 +1,84 @@
+# Task ID: 6
+# Title: AI Matching Engine
+# Status: pending
+# Dependencies: None
+# Priority: medium
+# Description: Develop OpenAI-embedding driven algorithm scoring mentor-mentee compatibility and serving ranked results with rationale.
+# Details:
+1. Install openai npm pkg and set OPENAI_API_KEY env.
+2. For each profile, generate embedding vector and store in `profile_embeddings`.
+3. Matching pipeline:
+   ```ts
+   score = w1*cosSim + w2*skillOverlap + w3*goalCompat + w4*tzOverlap + w5*commStyle;
+   ```
+4. Return explanation object detailing factor contributions.
+5. Endpoint: GET /api/recommendations?userId=.
+6. Cache top N results in Redis (upstash).
+
+# Test Strategy:
+• Unit test similarity scores with controlled vectors.
+• Latency benchmark < 400ms per request on mock data.
+• Contract test: explanation keys present.
+
+# Subtasks:
+## 1. Embedding Generation & Storage Pipeline [pending]
+### Dependencies: None
+### Description: Integrate OpenAI embeddings and persist vectors for all mentor/mentee profiles.
+### Details:
+• Install `openai` npm package and add `OPENAI_API_KEY` to environment.
+• Create `/services/embeddingService.ts` exposing `generateAndStoreEmbedding(profileId)`.
+• Implement logic: fetch profile text (bio + skills + goals) → call `openai.embeddings.create` with `text-embedding-3-small` → store float array in `profile_embeddings` table (columns: profile_id PK, embedding vector(1536), updated_at).
+• Add Postgres `pgvector` extension + `CREATE INDEX ON profile_embeddings USING ivfflat (embedding vector_l2_ops);` for fast similarity search.
+• Wire Supabase trigger on `profiles` INSERT/UPDATE to enqueue embedding job via Edge Function or background queue.
+• Provide backfill CLI script `npm run backfill:embeddings` to iterate over existing profiles.
+• Type definitions (`Embedding = number[]`) in `/types/db.ts`.
+
+## 2. Core Matching Algorithm Service [pending]
+### Dependencies: 6.1
+### Description: Implement scoring engine combining embedding similarity and domain factors.
+### Details:
+• Create `/services/matchingEngine.ts` exporting `computeCompatibility(currentUserId, candidateIds[], weights)`.
+• Fetch current user embedding from `profile_embeddings`; pull candidate embeddings via `SELECT ... WHERE profile_id IN (...)`.
+• Compute cosine similarity with efficient dot-product using `pgvector <->` operator when querying, else fall back to JS `dot/||`.
+• For each candidate, compute auxiliary components:
+  ‑ skillOverlap = |intersection(skills)| / |union|
+  ‑ goalCompat = Levenshtein or Jaccard on goal keywords
+  ‑ tzOverlap = 1 if |tzDiff| ≤ 2 hrs else 0
+  ‑ commStyle = 1 if commStyle matches else 0.5 otherwise
+• Combine: `score = w1*cosSim + w2*skillOverlap + w3*goalCompat + w4*tzOverlap + w5*commStyle` where default `weights = {0.4,0.25,0.15,0.1,0.1}`.
+• Return array `{candidateId, rawFactors, totalScore}` sorted DESC.
+• Persist latest run in `match_calculations` for audit.
+
+## 3. Explainability Layer [pending]
+### Dependencies: 6.2
+### Description: Produce human-readable rationale for each match based on factor contributions.
+### Details:
+• Add `buildExplanation(matchResult)` in `/services/matchingEngine.ts`.
+• Map rawFactors to descriptive text, e.g., `skills: "You both list React, GraphQL"`, `goals: "Both aim to raise Seed round"`, `timeZones: "Only 1-hour difference"`.
+• Include numeric breakdown: `{cosSim:0.82, skillOverlap:0.6, ... , weightedTotal:0.73}`.
+• Internationalization ready: wrap strings with `t('...')`.
+• Feature-flag long vs short explanations via ENV `EXPLAIN_VERBOSE`.
+
+## 4. Recommendations API with Redis Caching [pending]
+### Dependencies: 6.3
+### Description: Expose `/api/recommendations?userId=` endpoint that returns ranked mentors with explanations, caching top N results.
+### Details:
+• Implement Next.js/Express route handler.
+• Validate `auth` header → resolve `userId`.
+• Cache key: `recs:{userId}:{hash(weights)}`; use Upstash Redis with TTL 300 s.
+• On miss: call `computeCompatibility` with `candidateIds = mentors`, then `buildExplanation` per result.
+• Return JSON `{generatedAt, userId, results:[{profile, score, explanation}]}`.
+• Store top N (default 10) in Redis; set `edge-cache` headers for CDN.
+• Protect route with RLS: only mentee roles access.
+
+## 5. Performance, Monitoring & Weight Tuning Framework [pending]
+### Dependencies: 6.4
+### Description: Benchmark latency, expose weight configuration, and set up observability for the matching engine.
+### Details:
+• Add `weights` table in Supabase (`id`, `w1`, `w2`, `w3`, `w4`, `w5`, `active`) with RLS for admin only.
+• Update `matchingEngine` to fetch active weight set on each run (cached for 5 min in memory).
+• Implement CLI `npm run tune-weights --dataset=fixtures.json` that performs grid search over weight space, outputs AUC/precision metrics to console & writes best set to table.
+• Integrate `@sentry/node` & `pino` for error & performance tracing; log duration of `computeCompatibility` and API latency.
+• Add Supabase scheduled function to nightly benchmark 100 random mentees, store metrics in `matching_benchmarks`.
+• Set alert in Grafana if p95 latency > 400 ms or error rate > 1%.
+

@@ -1,0 +1,96 @@
+# Task ID: 2
+# Title: Mock Data Infrastructure
+# Status: pending
+# Dependencies: None
+# Priority: medium
+# Description: Generate realistic Austin-startup ecosystem mock data and stub external services so the entire product works offline.
+# Details:
+1. Install @faker-js/faker, made-up domain data sets.
+2. Script in /scripts/seedMock.ts to create 500 users (200 mentors, 280 mentees, 20 staff) with:
+   • roles, skills[], startupStage, timezone.
+3. Create interface IMockService with common CRUD, then concrete mocks:
+   • MockAirtableService
+   • MockLinkedInService
+   • MockPitchService
+   • MockCalendarService
+   • MockEmailService
+4. Register mocks in a simple service-locator that resolves to real integrations when MOCK_MODE=false.
+
+# Test Strategy:
+• Jest unit tests assert counts & required fields.
+• Run `node scripts/seedMock.ts && supabase db reset` in CI and check exit 0.
+• Fuzz test: generate 5,000 records – ensure no collisions on email.
+
+# Subtasks:
+## 1. Install Faker & Create Domain Data Sets [pending]
+### Dependencies: None
+### Description: Add @faker-js/faker and seed-specific constants to produce Austin-startup–flavoured mock entities.
+### Details:
+• yarn add -D @faker-js/faker
+• In /scripts/mock/constants.ts export static arrays:
+  ‑ ROLES = ["mentor","mentee","staff"],
+  ‑ SKILLS = ["Go-to-Market","Fundraising","DevOps", …],
+  ‑ STARTUP_STAGES = ["idea","MVP","seed","series-A"],
+  ‑ TIMEZONES = ["America/Chicago","America/Denver"],
+  ‑ MENTOR_TAGLINES, INDUSTRIES, etc.
+• Export helper fn randomFrom<T>(arr:T[]):T.
+• Ensure constants are tree-shakable (plain exports, no side effects).
+
+## 2. Generate Seed Script /scripts/seedMock.ts [pending]
+### Dependencies: 2.1
+### Description: Create a CLI script that seeds 500 users with realistic fields into the local DB (or JSON file when Supabase is not running).
+### Details:
+• yarn add -D ts-node @types/node
+• Script flow:
+  1. import faker + constants.ts
+  2. createUser(type) factory returns IUser { id, fullName, email, role, skills[], startupStage, timezone }
+     ‑ Use faker.unique for email, take timezone from TIMEZONES.
+  3. Generate counts: 200 mentors, 280 mentees, 20 staff.
+  4. When SUPABASE_URL present → insert via supabase.from('profiles').upsert(data)
+     else write JSON to /mock/seed/users.json.
+  5. CLI: node -r ts-node/register scripts/seedMock.ts.
+• Add npm script "seed:mock".
+
+## 3. Define IMockService Interface & BaseMockService [pending]
+### Dependencies: 2.1
+### Description: Create a generic CRUD interface plus an in-memory base class used by all mock integrations.
+### Details:
+• /mocks/types/IMockService.ts:
+  export interface IMockService<T>{ list():Promise<T[]>; get(id:string):Promise<T|null>; create(data:Partial<T>):Promise<T>; update(id:string,data:Partial<T>):Promise<T>; delete(id:string):Promise<void>; }
+• /mocks/BaseMockService.ts generic class implements IMockService using Map<string,T> as datastore + uuid.
+• Provide helper makeDelay(ms) to simulate network latency (100-300 ms).
+
+## 4. Implement Concrete Mock Services [pending]
+### Dependencies: 2.3, 2.2
+### Description: Stub external integrations so product works offline: Airtable, LinkedIn, Pitch, Calendar, Email.
+### Details:
+• Each file under /mocks/services/ e.g., MockAirtableService.ts extends BaseMockService<AirtableRecord>.
+• Behaviours:
+  ‑ MockAirtableService: returns table rows seeded from users.json.
+  ‑ MockLinkedInService: getProfile(url) synthesises work history via faker.company.
+  ‑ MockPitchService: returns signed S3 URL placeholder and thumbnail.
+  ‑ MockCalendarService: CRUD on events with overlap detection (reuse logic from availability system later).
+  ‑ MockEmailService: push emails into in-mem array + log to console.
+• Export singleton instances.
+
+## 5. Wire Service Locator & ENV Toggle [pending]
+### Dependencies: 2.2, 2.4
+### Description: Expose a resolver that hands back mock or real services based on process.env.MOCK_MODE.
+### Details:
+• /lib/serviceLocator.ts
+  const registry = new Map<string,unknown>();
+  export function getService<T>(key:string):T { return registry.get(key) as T; }
+  export function initServices(){
+     if(process.env.MOCK_MODE==='true'){
+       registry.set('airtable', MockAirtableService);
+       registry.set('linkedin', MockLinkedInService);
+       …etc
+     } else {
+       registry.set('airtable', new AirtableService());
+       …
+     }
+  }
+• Call initServices() from _app.tsx.
+• Add types via declaration merging for intellisense (e.g., ServiceKeys).
+• Update README with MOCK_MODE instructions.
+

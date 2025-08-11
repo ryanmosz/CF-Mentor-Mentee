@@ -1,0 +1,45 @@
+{
+  "summary": {
+    "timestamp": "2025-08-10T10:10:45.372Z",
+    "totalDuration": "3.17s",
+    "totalTests": 6,
+    "passedTests": 0,
+    "successRate": "0.0%",
+    "status": "FAILED"
+  },
+  "results": {
+    "unit": {
+      "passed": false,
+      "coverage": 0,
+      "duration": 0
+    },
+    "integration": {
+      "passed": false,
+      "coverage": 0,
+      "duration": 0
+    },
+    "e2e": {
+      "passed": false,
+      "duration": 0
+    },
+    "performance": {
+      "passed": false,
+      "metrics": {},
+      "duration": 0
+    },
+    "lint": {
+      "passed": false,
+      "duration": 0
+    },
+    "typecheck": {
+      "passed": false,
+      "duration": 3163,
+      "output": "Command failed: npm run type-check\n"
+    }
+  },
+  "recommendations": [
+    "Unit test coverage is 0%. Consider adding more unit tests to reach 80% target.",
+    "Integration test coverage is 0%. Consider adding more integration tests.",
+    "The following test suites failed: unit, integration, e2e, performance, lint, typecheck. Review the test output for details."
+  ]
+}
